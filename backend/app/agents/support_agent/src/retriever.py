@@ -1,0 +1,63 @@
+
+import chromadb
+
+from pathlib import Path
+from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunction
+
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+CHROMA_DIR = BASE_DIR / "chroma_db"
+
+COLLECTION_NAME = "novatech_support"
+EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+
+embedding_function = SentenceTransformerEmbeddingFunction(
+    model_name=EMBEDDING_MODEL
+)
+
+client = chromadb.PersistentClient(path=str(CHROMA_DIR))
+
+collection = client.get_collection(
+    name=COLLECTION_NAME,
+    embedding_function=embedding_function
+)
+
+
+def retrieve_documents(query: str, top_k: int = 5) -> list:
+    if not query.strip():
+        raise ValueError("Query cannot be empty.")
+
+    results = collection.query(
+        query_texts=[query],
+        n_results=min(top_k, collection.count()),
+        include=["documents", "metadatas", "distances"]
+    )
+
+    retrieved_documents = []
+
+    for document, metadata, distance in zip(
+        results["documents"][0],
+        results["metadatas"][0],
+        results["distances"][0]
+    ):
+        retrieved_documents.append({
+            "content": document,
+            "source": metadata["source"],
+            "page": metadata["page"],
+            "distance": distance
+        })
+
+    return retrieved_documents
+
+
+if __name__ == "__main__":
+    query = input("Enter customer query: ")
+
+    results = retrieve_documents(query)
+
+    for index, result in enumerate(results, start=1):
+        print(f"\nResult {index}")
+        print(f"Source: {result['source']}")
+        print(f"Page: {result['page']}")
+        print(f"Distance: {result['distance']:.4f}")
+        print(f"Content: {result['content']}")
