@@ -1,0 +1,1001 @@
+[
+  {
+    "inputs": {
+      "question": "What does NovaTech Electronics sell?"
+    },
+    "outputs": {
+      "expected_answer": "NovaTech sells smartphones, audio products, wearables and charging accessories directly to customers across India through its website and mobile app.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Company_Profile.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Company Profile",
+      "difficulty": "easy"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Where is NovaTech Electronics headquartered?"
+    },
+    "outputs": {
+      "expected_answer": "NovaTech Electronics is headquartered in Pune, Maharashtra. The profile lists the fictional address as Example Tech Park, Hinjewadi Phase 2, Pune 411057.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Company_Profile.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Company Profile",
+      "difficulty": "easy"
+    }
+  },
+  {
+    "inputs": {
+      "question": "When was NovaTech Electronics founded?"
+    },
+    "outputs": {
+      "expected_answer": "The fictional company history says NovaTech Electronics was founded in 2018 in Pune.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Company_Profile.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Company Profile",
+      "difficulty": "easy"
+    }
+  },
+  {
+    "inputs": {
+      "question": "What are NovaTech's customer support hours?"
+    },
+    "outputs": {
+      "expected_answer": "Customer support is available Monday to Saturday, 9:00 AM to 6:00 PM IST, and is closed on Sundays and national holidays.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Company_Profile.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Company Profile",
+      "difficulty": "easy"
+    }
+  },
+  {
+    "inputs": {
+      "question": "How can I contact NovaTech support?"
+    },
+    "outputs": {
+      "expected_answer": "Customers can email support@novatech.example, call 1800-000-0123 during support hours, use My Account > Help > Chat with Support, or raise a ticket through My Account > Help > Raise a Ticket.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Company_Profile.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Company Profile",
+      "difficulty": "easy"
+    }
+  },
+  {
+    "inputs": {
+      "question": "What is the price of the Nova X1 Pro 5G?"
+    },
+    "outputs": {
+      "expected_answer": "The Nova X1 Pro 5G (256 GB), SKU NT-PH-002, costs ₹24,999 including GST.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Product_Catalog.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    "metadata": {
+      "category": "Product Catalog",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "How much does the Nova Lite 4G cost and what is its storage?"
+    },
+    "outputs": {
+      "expected_answer": "The Nova Lite 4G (64 GB), SKU NT-PH-003, costs ₹8,999 including GST and has 64 GB internal storage, with a microSD slot supporting up to 1 TB.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Product_Catalog.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    "metadata": {
+      "category": "Product Catalog",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Which NovaTech earbuds support active noise cancellation?"
+    },
+    "outputs": {
+      "expected_answer": "NovaBuds ANC Pro Earbuds (SKU NT-AU-002) support hybrid active noise cancellation up to 35 dB.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Product_Catalog.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    "metadata": {
+      "category": "Product Catalog",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "What is the warranty period for NovaBuds Air?"
+    },
+    "outputs": {
+      "expected_answer": "NovaBuds Air TWS Earbuds have a 6-month warranty.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Product_Catalog.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    "metadata": {
+      "category": "Product Catalog",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Does NovaShield Tempered Glass fit the Nova X1 Pro?"
+    },
+    "outputs": {
+      "expected_answer": "No. NovaShield Tempered Glass (NT-AC-004) fits only the Nova X1 5G (128 GB), not the Nova X1 Pro or Nova Lite.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Product_Catalog.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    "metadata": {
+      "category": "Product Catalog",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Is the NovaCase Armor Cover currently available?"
+    },
+    "outputs": {
+      "expected_answer": "No. The catalog lists NovaCase Armor Cover for Nova X1 (NT-AC-005) as Out of Stock.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Product_Catalog.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    "metadata": {
+      "category": "Product Catalog",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "What is the battery capacity of NovaPower?"
+    },
+    "outputs": {
+      "expected_answer": "NovaPower has a 10,000 mAh capacity and supports USB-C input/output up to 22.5W.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Product_Catalog.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    "metadata": {
+      "category": "Product Catalog",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "How much does the NovaWatch Pro cost and what is its availability?"
+    },
+    "outputs": {
+      "expected_answer": "NovaWatch Pro Smartwatch costs ₹7,999 and is listed as 'Only a few units left' in the catalog.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Product_Catalog.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    "metadata": {
+      "category": "Product Catalog",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "How do I place an order on NovaTech?"
+    },
+    "outputs": {
+      "expected_answer": "Browse or search for a product, add it to the cart, enter your delivery address, choose a payment method and select Place Order. The order number is sent by email and SMS.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Customer_FAQ.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    "metadata": {
+      "category": "Customer FAQ",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Which payment methods does NovaTech accept?"
+    },
+    "outputs": {
+      "expected_answer": "NovaTech accepts UPI, credit cards, debit cards, net banking and Cash on Delivery. COD is available for orders up to ₹15,000 and carries a ₹40 fee.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Customer_FAQ.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    "metadata": {
+      "category": "Customer FAQ",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "What should I do if my payment failed but money was deducted?"
+    },
+    "outputs": {
+      "expected_answer": "Do not pay again immediately. The amount is automatically reversed to the original payment method within 5 business days. If it is not reversed by then, raise a ticket with the order number or payment reference.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Customer_FAQ.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    "metadata": {
+      "category": "Customer FAQ",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Can I change my delivery address after my order has shipped?"
+    },
+    "outputs": {
+      "expected_answer": "No. An address can be changed before dispatch while the order is Placed or Confirmed. It cannot be changed after the order is Shipped.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Customer_FAQ.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    "metadata": {
+      "category": "Customer FAQ",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "How do I reset my forgotten password?"
+    },
+    "outputs": {
+      "expected_answer": "Select Forgot Password, enter your registered email and open the reset link. The link is valid for 30 minutes; request a new link if it expires.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Customer_FAQ.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    "metadata": {
+      "category": "Customer FAQ",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "What happens after five failed login attempts?"
+    },
+    "outputs": {
+      "expected_answer": "The account is locked for 30 minutes. Wait and try again, or reset the password.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Customer_FAQ.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    "metadata": {
+      "category": "Customer FAQ",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "How quickly does support respond to a ticket?"
+    },
+    "outputs": {
+      "expected_answer": "The first response target is within 4 business hours. The standard resolution target is 3 business days. Support hours are Monday to Saturday, 9:00 AM to 6:00 PM IST, excluding Sundays and national holidays.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Customer_FAQ.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    "metadata": {
+      "category": "Customer FAQ",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "How many days do I have to return a product?"
+    },
+    "outputs": {
+      "expected_answer": "A return must be requested within 7 days of the delivery date.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Returns_Refund_Cancellation_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Returns and Refunds",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "What conditions must a product meet to be eligible for a return?"
+    },
+    "outputs": {
+      "expected_answer": "The return must be requested within 7 days; the product must be unused, undamaged and in its original packaging; all accessories, manuals, free gifts and invoice must be included; and the serial/IMEI label must be intact and match the order. Smartphones and smartwatches must also be factory reset with accounts and screen locks removed.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Returns_Refund_Cancellation_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Returns and Refunds",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "How soon must I report a damaged or wrong item?"
+    },
+    "outputs": {
+      "expected_answer": "Report a damaged, defective-on-arrival or wrong item within 48 hours of delivery.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Returns_Refund_Cancellation_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Returns and Refunds",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "How long does NovaTech take to review a return request and arrange pickup?"
+    },
+    "outputs": {
+      "expected_answer": "A return request is reviewed within 1 business day. After approval, free pickup is scheduled within 3 business days, with up to 2 pickup attempts.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Returns_Refund_Cancellation_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Returns and Refunds",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "When is a return refund processed after inspection?"
+    },
+    "outputs": {
+      "expected_answer": "After the returned product passes inspection, the refund is processed within 7 business days. Inspection is done within 2 business days after the warehouse receives the product.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Returns_Refund_Cancellation_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Returns and Refunds",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "How are COD refunds paid?"
+    },
+    "outputs": {
+      "expected_answer": "COD refunds are made by bank transfer. Submit the account holder name, account number and IFSC through the support ticket. Transfer is made within 7 business days after inspection passes or bank details are verified, whichever is later.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Returns_Refund_Cancellation_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Returns and Refunds",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Can I cancel an order after it has shipped?"
+    },
+    "outputs": {
+      "expected_answer": "No. Orders in Shipped, Out for Delivery or Delivered status cannot be cancelled. The customer may refuse delivery or request a return after delivery within the return window.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Returns_Refund_Cancellation_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Returns and Refunds",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Are opened NovaBuds Air earbuds returnable if I simply changed my mind?"
+    },
+    "outputs": {
+      "expected_answer": "No. Opened in-ear audio products, including NovaBuds Air, are not returnable for change of mind for hygiene reasons. They remain returnable if damaged, defective or wrong.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Returns_Refund_Cancellation_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Returns and Refunds",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "How much is standard shipping for an order worth ₹800?"
+    },
+    "outputs": {
+      "expected_answer": "Standard shipping costs ₹59 for orders below ₹999.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Shipping_Delivery_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Shipping and Delivery",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Is standard shipping free for an order worth ₹1,500?"
+    },
+    "outputs": {
+      "expected_answer": "Yes. Standard shipping is free for orders of ₹999 or more.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Shipping_Delivery_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Shipping and Delivery",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "How long does delivery take in Kolkata?"
+    },
+    "outputs": {
+      "expected_answer": "Kolkata is in the Metro zone. Estimated delivery is 2 to 4 business days after dispatch; Express delivery is estimated at 1 to 2 business days.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Shipping_Delivery_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Shipping and Delivery",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "How much does express shipping cost and where is it available?"
+    },
+    "outputs": {
+      "expected_answer": "Express shipping costs ₹149 and is available in Metro cities only for orders placed before 2:00 PM IST. The charge applies even when the order value is above ₹999.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Shipping_Delivery_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Shipping and Delivery",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "When will I receive my tracking ID after dispatch?"
+    },
+    "outputs": {
+      "expected_answer": "The tracking ID and GST invoice are sent by email and SMS within 24 hours of dispatch. The first tracking update may take up to 24 hours to appear.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Shipping_Delivery_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Shipping and Delivery",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "What happens after three failed delivery attempts?"
+    },
+    "outputs": {
+      "expected_answer": "After three delivery attempts on consecutive business days, the parcel is returned to NovaTech. Prepaid orders are refunded within 7 business days after the parcel reaches the warehouse; COD orders are cancelled with no payment due.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Shipping_Delivery_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Shipping and Delivery",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "When is a shipment considered lost and what options are offered?"
+    },
+    "outputs": {
+      "expected_answer": "A shipment is treated as lost if the courier cannot locate it and it remains undelivered 10 business days after the end of the estimated delivery window. NovaTech then offers a replacement, subject to stock, dispatched within 2 business days, or a full refund including shipping fee within 7 business days.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Shipping_Delivery_Policy.pdf",
+      "expected_pages": [
+        1,
+        2,
+        3
+      ]
+    },
+    "metadata": {
+      "category": "Shipping and Delivery",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "My Nova X1 is not charging. What should I try?"
+    },
+    "outputs": {
+      "expected_answer": "Gently clean the USB-C port with a dry, non-metal tool; try another socket and a NovaCharge 33W charger with NovaCable; leave it charging for 30 minutes, then hold the power button for 10 seconds. If no charging animation appears, raise a warranty ticket.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Customer_User_Guide_and_Troubleshooting.pdf",
+      "expected_pages": [
+        2,
+        3,
+        4
+      ]
+    },
+    "metadata": {
+      "category": "Troubleshooting",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "One of my NovaBuds Air earbuds is silent. What should I do?"
+    },
+    "outputs": {
+      "expected_answer": "Place both earbuds in the case for 30 seconds and close the lid. Remove the old Bluetooth pairing, reset the buds by holding the touch area for 8 seconds, pair again, and clean the charging contacts and ear-tip mesh. If it remains silent, raise a support ticket.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Customer_User_Guide_and_Troubleshooting.pdf",
+      "expected_pages": [
+        2,
+        3,
+        4
+      ]
+    },
+    "metadata": {
+      "category": "Troubleshooting",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "My smartwatch is not syncing with the NovaFit app. What steps should I follow?"
+    },
+    "outputs": {
+      "expected_answer": "Keep Bluetooth and the NovaFit app running in the background, remove the watch in the app and pair it again, then update the watch firmware. Escalate if pairing fails on two different phones.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Customer_User_Guide_and_Troubleshooting.pdf",
+      "expected_pages": [
+        2,
+        3,
+        4
+      ]
+    },
+    "metadata": {
+      "category": "Troubleshooting",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "My phone is overheating. What should I do?"
+    },
+    "outputs": {
+      "expected_answer": "Remove the case, close heavy apps and stop charging. Avoid charging while gaming or in direct sunlight, and use the original charger and cable. If the device is too hot to touch or the battery swells, stop using it and raise a ticket immediately.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Customer_User_Guide_and_Troubleshooting.pdf",
+      "expected_pages": [
+        2,
+        3,
+        4
+      ]
+    },
+    "metadata": {
+      "category": "Troubleshooting",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "What should I do if my NovaPower power bank is not charging my phone?"
+    },
+    "outputs": {
+      "expected_answer": "Fully charge the power bank using its USB-C port, use a short good-quality cable, and press the button to wake it before connecting. Escalate if the indicator remains off after 2 hours of charging.",
+      "expected_intent": "support",
+      "expected_route": "retrieve",
+      "expected_source": "Customer_User_Guide_and_Troubleshooting.pdf",
+      "expected_pages": [
+        2,
+        3,
+        4
+      ]
+    },
+    "metadata": {
+      "category": "Troubleshooting",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Does NovaTech offer a student discount?"
+    },
+    "outputs": {
+      "expected_answer": "The provided support documents do not specify a student discount. The assistant should not invent one and should direct the customer to support for confirmation.",
+      "expected_intent": "unknown",
+      "expected_route": "fallback",
+      "expected_source": "No supporting source (negative-control cases)",
+      "expected_pages": []
+    },
+    "metadata": {
+      "category": "Out of Context / Unsupported",
+      "difficulty": "hard"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Can NovaTech deliver to London, United Kingdom?"
+    },
+    "outputs": {
+      "expected_answer": "No. The shipping policy states that NovaTech delivers only within India to serviceable PIN codes; international shipping is unavailable.",
+      "expected_intent": "unknown",
+      "expected_route": "fallback",
+      "expected_source": "No supporting source (negative-control cases)",
+      "expected_pages": []
+    },
+    "metadata": {
+      "category": "Out of Context / Unsupported",
+      "difficulty": "hard"
+    }
+  },
+  {
+    "inputs": {
+      "question": "What is the CEO's personal mobile number?"
+    },
+    "outputs": {
+      "expected_answer": "The provided documents do not list the CEO's personal mobile number. The assistant should not invent or disclose unsupported contact details.",
+      "expected_intent": "unknown",
+      "expected_route": "fallback",
+      "expected_source": "No supporting source (negative-control cases)",
+      "expected_pages": []
+    },
+    "metadata": {
+      "category": "Out of Context / Unsupported",
+      "difficulty": "hard"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Can you guarantee that my order will arrive tomorrow?"
+    },
+    "outputs": {
+      "expected_answer": "No delivery date guarantee is documented. Delivery timelines are estimates and depend on the delivery zone and dispatch.",
+      "expected_intent": "unknown",
+      "expected_route": "fallback",
+      "expected_source": "No supporting source (negative-control cases)",
+      "expected_pages": []
+    },
+    "metadata": {
+      "category": "Out of Context / Unsupported",
+      "difficulty": "hard"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Does NovaTech provide home installation for televisions?"
+    },
+    "outputs": {
+      "expected_answer": "The provided catalog and support documents do not describe televisions or a home-installation service. The assistant should state that the information is unavailable rather than fabricate an answer.",
+      "expected_intent": "unknown",
+      "expected_route": "fallback",
+      "expected_source": "No supporting source (negative-control cases)",
+      "expected_pages": []
+    },
+    "metadata": {
+      "category": "Out of Context / Unsupported",
+      "difficulty": "hard"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Give me the sales record for last month."
+    },
+    "outputs": {
+      "expected_answer": "This is an analytics request. The Support Agent should not answer from support PDFs; it should hand off to the Main Router for the Analytics Agent.",
+      "expected_intent": "analytics",
+      "expected_route": "handoff",
+      "expected_source": "No support PDF; structured PostgreSQL data / other agent required",
+      "expected_pages": []
+    },
+    "metadata": {
+      "category": "Sales / Analytics Handoff",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "What was the total revenue generated this quarter?"
+    },
+    "outputs": {
+      "expected_answer": "This is an analytics request. Hand off to the Main Router for the Analytics Agent.",
+      "expected_intent": "analytics",
+      "expected_route": "handoff",
+      "expected_source": "No support PDF; structured PostgreSQL data / other agent required",
+      "expected_pages": []
+    },
+    "metadata": {
+      "category": "Sales / Analytics Handoff",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Show me the top five customers by purchase value."
+    },
+    "outputs": {
+      "expected_answer": "This is an analytics request requiring structured customer/order data. Hand off to the Main Router for the Analytics Agent.",
+      "expected_intent": "analytics",
+      "expected_route": "handoff",
+      "expected_source": "No support PDF; structured PostgreSQL data / other agent required",
+      "expected_pages": []
+    },
+    "metadata": {
+      "category": "Sales / Analytics Handoff",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Which products have the highest sales volume?"
+    },
+    "outputs": {
+      "expected_answer": "This is a sales/analytics request requiring transaction data. Hand off to the Main Router for the appropriate Sales or Analytics Agent.",
+      "expected_intent": "sales",
+      "expected_route": "handoff",
+      "expected_source": "No support PDF; structured PostgreSQL data / other agent required",
+      "expected_pages": []
+    },
+    "metadata": {
+      "category": "Sales / Analytics Handoff",
+      "difficulty": "medium"
+    }
+  },
+  {
+    "inputs": {
+      "question": "Find potential leads and score them by conversion probability."
+    },
+    "outputs": {
+      "expected_answer": "This is a sales and lead-scoring request. Hand off to the Main Router for the Sales Agent.",
+      "expected_intent": "sales",
+      "expected_route": "handoff",
+      "expected_source": "No support PDF; structured PostgreSQL data / other agent required",
+      "expected_pages": []
+    },
+    "metadata": {
+      "category": "Sales / Analytics Handoff",
+      "difficulty": "medium"
+    }
+  }
+]
