@@ -1,6 +1,4 @@
-
 from graph import support_graph
-
 
 def run_agent(query):
     result = support_graph.invoke({
@@ -30,7 +28,6 @@ def run_agent(query):
         print("Reason:", result.get("handoff_reason"))
 
     print("-" * 60)
-
 
 def main():
     print("=" * 60)
