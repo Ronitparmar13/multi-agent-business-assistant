@@ -14,3 +14,24 @@ venv/
 
 # ChromaDB local storage
 chroma_db/
+
+# Local SQLite and pytest
+*.db
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Byte-compiled / packaging
+*.egg-info/
+dist/
+build/
+
+# Frontend dependencies
+node_modules/
+
+# OS metadata
+.DS_Store
+
+# Local-only tool state (not shared project source)
+.freebuff/
+.kilo/
