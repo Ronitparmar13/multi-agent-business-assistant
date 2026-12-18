@@ -15,6 +15,7 @@ from app.agents.sales_agent.schemas import (
     is_valid_phone_syntax,
     normalize_whitespace,
 )
+from app.schemas.agent import MAX_QUERY_LENGTH
 
 FULL_QUERY = (
     "Hi, I am Asha Patel from Example Tech. "
@@ -456,6 +457,118 @@ def test_extract_lead_rejects_blank_query_without_calling_llm(
     assert result.status == "failed"
     assert result.fields == LeadFields()
     assert result.errors == ["Request query is empty."]
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        None,
+        123,
+        ["My name is Asha Patel."],
+        " " * MAX_QUERY_LENGTH,
+    ],
+    ids=["none", "int", "list", "max-length-whitespace"],
+)
+def test_extract_lead_rejects_invalid_or_max_blank_query_without_calling_llm(
+    monkeypatch: pytest.MonkeyPatch, query: object
+) -> None:
+    calls = []
+
+    def fake_generate_response(messages):
+        calls.append(messages)
+        return AIMessage(content=_content(FULL_CANDIDATES))
+
+    monkeypatch.setattr(sales_extraction, "generate_response", fake_generate_response)
+
+    result = asyncio.run(sales_extraction.extract_lead(query))  # type: ignore[arg-type]
+
+    assert result.status == "failed"
+    assert result.fields == LeadFields()
+    assert result.evidence == {}
+    assert result.rejected_fields == {}
+    assert result.errors == ["Request query is empty."]
+    assert result.unconfirmed is True
+    assert calls == []
+
+
+def test_extract_lead_accepts_exact_max_query_length(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prefix = "My name is Asha Patel. "
+    query = prefix + ("a" * (MAX_QUERY_LENGTH - len(prefix)))
+    assert len(query) == MAX_QUERY_LENGTH
+
+    calls = []
+    payload = {
+        "contact_name": {
+            "value": "Asha Patel",
+            "evidence": "My name is Asha Patel",
+        }
+    }
+
+    def fake_generate_response(messages):
+        calls.append(messages)
+        return AIMessage(content=_content(payload))
+
+    monkeypatch.setattr(sales_extraction, "generate_response", fake_generate_response)
+
+    result = asyncio.run(sales_extraction.extract_lead(query))
+
+    assert result.status == "success"
+    assert result.fields.contact_name == "Asha Patel"
+    assert result.evidence == {"contact_name": "My name is Asha Patel"}
+    assert result.rejected_fields == {}
+    assert result.errors == []
+    assert result.unconfirmed is True
+    assert len(calls) == 1
+    assert calls[0][1] == {"role": "user", "content": query}
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "a" * (MAX_QUERY_LENGTH + 1),
+        (" " * 5_000) + "My name is Asha Patel." + (" " * 5_000),
+        " " * (MAX_QUERY_LENGTH + 1),
+        "x" * 25_000,
+    ],
+    ids=[
+        "over-by-one",
+        "whitespace-padded-over-limit",
+        "whitespace-only-over-limit",
+        "large-oversized",
+    ],
+)
+def test_extract_lead_rejects_oversized_query_without_calling_llm(
+    monkeypatch: pytest.MonkeyPatch, query: str
+) -> None:
+    assert len(query) > MAX_QUERY_LENGTH
+    calls = []
+
+    def fail_build_messages(raw_query: str):
+        calls.append(("build_extraction_messages", raw_query))
+        raise AssertionError("build_extraction_messages must not be called")
+
+    def fail_generate_response(messages):
+        calls.append(("generate_response", messages))
+        raise AssertionError("generate_response must not be called")
+
+    monkeypatch.setattr(
+        sales_extraction, "build_extraction_messages", fail_build_messages
+    )
+    monkeypatch.setattr(sales_extraction, "generate_response", fail_generate_response)
+
+    result = asyncio.run(sales_extraction.extract_lead(query))
+
+    assert result.status == "failed"
+    assert result.fields == LeadFields()
+    assert result.evidence == {}
+    assert result.rejected_fields == {}
+    assert result.errors == [
+        f"Request query exceeds maximum length of {MAX_QUERY_LENGTH} characters."
+    ]
+    assert result.unconfirmed is True
     assert calls == []
 
 

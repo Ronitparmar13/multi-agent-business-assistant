@@ -28,6 +28,7 @@ from app.agents.sales_agent.schemas import (
     normalize_whitespace,
 )
 from app.core.llm import generate_response
+from app.schemas.agent import MAX_QUERY_LENGTH
 
 logger = logging.getLogger(__name__)
 
@@ -3401,7 +3402,13 @@ def parse_extraction_content(content: object, query: str) -> LeadExtractionResul
 
 async def extract_lead(query: str) -> LeadExtractionResult:
     """Call the shared NVIDIA client off the event loop and validate its output."""
-    if not isinstance(query, str) or not query.strip():
+    if not isinstance(query, str):
+        return _failed_result(["Request query is empty."])
+    if len(query) > MAX_QUERY_LENGTH:
+        return _failed_result(
+            [f"Request query exceeds maximum length of {MAX_QUERY_LENGTH} characters."]
+        )
+    if not query.strip():
         return _failed_result(["Request query is empty."])
 
     messages = build_extraction_messages(query)
