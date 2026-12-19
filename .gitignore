@@ -35,3 +35,6 @@ node_modules/
 # Local-only tool state (not shared project source)
 .freebuff/
 .kilo/
+
+evaluation/results/*
+!evaluation/results/.gitkeep

@@ -31,6 +31,8 @@ def get_engine() -> Engine:
         }
         if url.startswith("sqlite") and ":memory:" in url:
             kwargs["poolclass"] = StaticPool
+        elif not url.startswith("sqlite"):
+            kwargs["pool_pre_ping"] = True
         _engine = create_engine(url, **kwargs)
     return _engine
 

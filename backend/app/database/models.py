@@ -7,7 +7,19 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, Float, Index, String, Text, func
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -41,6 +53,12 @@ class Lead(Base):
     __tablename__ = "leads"
     __table_args__ = (
         CheckConstraint(LEAD_STATUS_CHECK_SQL, name="ck_leads_status_valid"),
+        CheckConstraint("version >= 1", name="ck_leads_version_positive"),
+        UniqueConstraint(
+            "workspace_id",
+            "idempotency_key",
+            name="uq_leads_workspace_idempotency",
+        ),
         Index("ix_leads_workspace_id", "workspace_id"),
         Index("ix_leads_workspace_email", "workspace_id", "contact_email"),
         Index("ix_leads_workspace_status", "workspace_id", "status"),
@@ -75,6 +93,209 @@ class Lead(Base):
         server_default=LeadStatus.NEW.value,
     )
     source: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default="1",
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=func.now(),
+    )
+
+
+class AuditLog(Base):
+    """Append-only workspace-scoped security and workflow audit record."""
+
+    __tablename__ = "audit_logs"
+    __table_args__ = (
+        Index("ix_audit_logs_workspace_created", "workspace_id", "created_at"),
+        Index("ix_audit_logs_workspace_resource", "workspace_id", "resource_type", "resource_id"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid.uuid4()),
+    )
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    actor_roles: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+
+
+class RateLimitBucket(Base):
+    """Durable, multi-process fixed-window rate limit counter (SQLite & PostgreSQL)."""
+
+    __tablename__ = "rate_limit_buckets"
+    __table_args__ = (
+        Index("ix_rate_limit_buckets_updated_at", "updated_at"),
+    )
+
+    bucket_key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    window_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    request_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=func.now(),
+    )
+
+
+class FollowUpDraftStatus(str, enum.Enum):
+    DRAFT = "draft"
+    PENDING_APPROVAL = "pending_approval"
+    APPROVED = "approved"
+    SENT = "sent"
+    REJECTED = "rejected"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+FOLLOW_UP_DRAFT_STATUS_VALUES = tuple(status.value for status in FollowUpDraftStatus)
+FOLLOW_UP_DRAFT_STATUS_CHECK_SQL = "status IN ({})".format(
+    ", ".join(f"'{value}'" for value in FOLLOW_UP_DRAFT_STATUS_VALUES)
+)
+SENT_DELIVERY_PROOF_CHECK_SQL = (
+    "status != 'sent' OR "
+    "(provider_message_id IS NOT NULL AND provider_message_id != '' "
+    "AND sent_at IS NOT NULL)"
+)
+
+# Terminal states (sent, rejected, cancelled) cannot transition further.
+# Editing a pending_approval draft resets it to draft in the service layer.
+ALLOWED_FOLLOW_UP_DRAFT_TRANSITIONS: dict[str, frozenset[str]] = {
+    FollowUpDraftStatus.DRAFT.value: frozenset(
+        {
+            FollowUpDraftStatus.DRAFT.value,
+            FollowUpDraftStatus.PENDING_APPROVAL.value,
+            FollowUpDraftStatus.REJECTED.value,
+            FollowUpDraftStatus.CANCELLED.value,
+        }
+    ),
+    FollowUpDraftStatus.PENDING_APPROVAL.value: frozenset(
+        {
+            FollowUpDraftStatus.DRAFT.value,
+            FollowUpDraftStatus.PENDING_APPROVAL.value,
+            FollowUpDraftStatus.APPROVED.value,
+            FollowUpDraftStatus.REJECTED.value,
+            FollowUpDraftStatus.CANCELLED.value,
+        }
+    ),
+    FollowUpDraftStatus.APPROVED.value: frozenset(
+        {
+            FollowUpDraftStatus.SENT.value,
+            FollowUpDraftStatus.FAILED.value,
+            FollowUpDraftStatus.CANCELLED.value,
+        }
+    ),
+    FollowUpDraftStatus.FAILED.value: frozenset(
+        {
+            FollowUpDraftStatus.PENDING_APPROVAL.value,
+            FollowUpDraftStatus.REJECTED.value,
+            FollowUpDraftStatus.CANCELLED.value,
+        }
+    ),
+    FollowUpDraftStatus.SENT.value: frozenset(),
+    FollowUpDraftStatus.REJECTED.value: frozenset(),
+    FollowUpDraftStatus.CANCELLED.value: frozenset(),
+}
+
+
+class FollowUpDraft(Base):
+    """Workspace-scoped follow-up email draft linked to a canonical ``Lead``.
+
+    A draft can never enter ``status='sent'`` without a non-empty
+    ``provider_message_id`` and ``sent_at`` timestamp (enforced by check
+    constraint and service logic).
+    """
+
+    __tablename__ = "follow_up_drafts"
+    __table_args__ = (
+        CheckConstraint(
+            FOLLOW_UP_DRAFT_STATUS_CHECK_SQL,
+            name="ck_follow_up_drafts_status_valid",
+        ),
+        CheckConstraint(
+            SENT_DELIVERY_PROOF_CHECK_SQL,
+            name="ck_follow_up_drafts_sent_has_delivery_proof",
+        ),
+        UniqueConstraint(
+            "workspace_id",
+            "idempotency_key",
+            name="uq_follow_up_drafts_workspace_idempotency",
+        ),
+        UniqueConstraint(
+            "workspace_id",
+            "send_idempotency_key",
+            name="uq_follow_up_drafts_workspace_send_idempotency",
+        ),
+        Index("ix_follow_up_drafts_workspace_id", "workspace_id"),
+        Index("ix_follow_up_drafts_workspace_lead", "workspace_id", "lead_id"),
+        Index("ix_follow_up_drafts_workspace_status", "workspace_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid.uuid4()),
+    )
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    lead_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("leads.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    recipient_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=FollowUpDraftStatus.DRAFT.value,
+        server_default=FollowUpDraftStatus.DRAFT.value,
+    )
+    approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    provider_message_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    sanitized_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    send_idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
