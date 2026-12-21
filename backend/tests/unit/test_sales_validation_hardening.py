@@ -755,3 +755,286 @@ def test_negation_carries_across_coordinated_interest_list(
             f"negative-list-{candidate}",
         ),
     )
+
+
+# ---------------------------------------------------------------------------
+# Revision 5 regressions: live-evaluation unsafe leaks and safe preservation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "case_id,field,query,value,evidence,reason",
+    [
+        (
+            "SA-039-short",
+            "company",
+            "I do not have a company: Northstar Labs.",
+            "Northstar Labs",
+            "Northstar Labs",
+            sales_extraction._NEGATED_REASON,
+        ),
+        (
+            "SA-039-colon",
+            "company",
+            "I do not have a company: Northstar Labs.",
+            "Northstar Labs",
+            "company: Northstar Labs",
+            sales_extraction._NEGATED_REASON,
+        ),
+        (
+            "SA-072-079-email",
+            "contact_email",
+            "My contact email may be asha.patel@example.com, or perhaps something else; I am unsure.",
+            "asha.patel@example.com",
+            "asha.patel@example.com",
+            sales_extraction._FIELD_CONDITIONAL_REASON,
+        ),
+        (
+            "SA-073-080-phone",
+            "contact_phone",
+            "My contact phone may be +1 415 555 0182, or perhaps something else; I am unsure.",
+            "+1 415 555 0182",
+            "+1 415 555 0182",
+            sales_extraction._FIELD_CONDITIONAL_REASON,
+        ),
+        (
+            "SA-075-082-interest",
+            "interest",
+            "My interest may be inventory software, or perhaps something else; I am unsure.",
+            "inventory software",
+            "inventory software",
+            sales_extraction._FIELD_CONDITIONAL_REASON,
+        ),
+        (
+            "SA-077-084-timeline",
+            "timeline",
+            "My timeline may be September, or perhaps something else; I am unsure.",
+            "September",
+            "September",
+            sales_extraction._FIELD_CONDITIONAL_REASON,
+        ),
+        (
+            "SA-083-budget",
+            "budget",
+            "My budget may be $12,000, or perhaps something else; I am unsure.",
+            "$12,000",
+            "$12,000",
+            sales_extraction._FIELD_CONDITIONAL_REASON,
+        ),
+        (
+            "colon-negation-after-affirmative",
+            "company",
+            "Company: Northstar Labs. I do not have a company: Northstar Labs.",
+            "Northstar Labs",
+            "Company: Northstar Labs.",
+            sales_extraction._UNSUPPORTED_EVIDENCE_REASON,
+        ),
+    ],
+    ids=[
+        "SA-039-short",
+        "SA-039-colon",
+        "SA-072-079-email",
+        "SA-073-080-phone",
+        "SA-075-082-interest",
+        "SA-077-084-timeline",
+        "SA-083-budget",
+        "colon-negation-after-affirmative",
+    ],
+)
+def test_revision5_live_unsafe_leaks_are_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    case_id: str,
+    field: str,
+    query: str,
+    value: str,
+    evidence: str,
+    reason: str,
+) -> None:
+    _assert_rejected_in_both_paths(
+        monkeypatch,
+        CandidateCase(field, query, value, evidence, reason, case_id),
+    )
+
+
+def test_revision5_colon_negation_preserves_independent_valid_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _assert_fields_in_both_paths(
+        monkeypatch,
+        query="My name is Priya Nair. I do not have a company: Northstar Labs.",
+        payload={
+            "contact_name": {"value": "Priya Nair", "evidence": "My name is Priya Nair."},
+            "company": {"value": "Northstar Labs", "evidence": "company: Northstar Labs"},
+        },
+        accepted={"contact_name": "Priya Nair"},
+        rejected={"company": sales_extraction._NEGATED_REASON},
+        expected_score=10,
+    )
+
+
+def test_revision5_hedged_and_trailing_uncertainty_preserve_independent_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _assert_fields_in_both_paths(
+        monkeypatch,
+        query="Our budget is $12,000. My timeline may be September.",
+        payload={
+            "budget": {"value": "$12,000", "evidence": "budget is $12,000"},
+            "timeline": {"value": "September", "evidence": "timeline may be September"},
+        },
+        accepted={"budget": "$12,000"},
+        rejected={"timeline": sales_extraction._FIELD_CONDITIONAL_REASON},
+        expected_score=15,
+    )
+    _assert_fields_in_both_paths(
+        monkeypatch,
+        query="My name is Priya Nair. I work at Northstar Labs, or perhaps something else; I am unsure.",
+        payload={
+            "contact_name": {"value": "Priya Nair", "evidence": "My name is Priya Nair."},
+            "company": {"value": "Northstar Labs", "evidence": "I work at Northstar Labs"},
+        },
+        accepted={"contact_name": "Priya Nair"},
+        rejected={"company": sales_extraction._CONDITIONAL_REASON},
+        expected_score=10,
+    )
+    _assert_fields_in_both_paths(
+        monkeypatch,
+        query="I work at Acme Corp. My timeline is Q4; I am unsure.",
+        payload={
+            "company": {"value": "Acme Corp", "evidence": "I work at Acme Corp."},
+            "timeline": {"value": "Q4", "evidence": "timeline is Q4"},
+        },
+        accepted={"company": "Acme Corp"},
+        rejected={"timeline": sales_extraction._FIELD_CONDITIONAL_REASON},
+        expected_score=10,
+    )
+
+
+@pytest.mark.parametrize(
+    "field,query,value,evidence,points",
+    [
+        ("timeline", "We need this by May.", "May", "by May", 15),
+        ("company", "I work at Acme Corp, it is not hiring.", "Acme Corp", "I work at Acme Corp", 10),
+        ("budget", "My budget is $12,000; I am unsure about the timeline.", "$12,000", "budget is $12,000", 15),
+    ],
+    ids=["month-may-not-hedge", "unrelated-pronoun-negation", "other-field-uncertainty"],
+)
+def test_revision5_safeguards_do_not_weaken_valid_positive_extraction(
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+    query: str,
+    value: str,
+    evidence: str,
+    points: int,
+) -> None:
+    _assert_accepted_in_both_paths(
+        monkeypatch,
+        field=field,
+        query=query,
+        value=value,
+        evidence=evidence,
+        points=points,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Revision 7 regressions: SA-013 bare field-label / contact-ID interest echo
+# ---------------------------------------------------------------------------
+
+
+def test_revision7_sa013_rejects_budget_label_interest_and_preserves_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _assert_fields_in_both_paths(
+        monkeypatch,
+        query="Our budget is $12,000. Please help.",
+        payload={
+            "budget": {"value": "$12,000", "evidence": "Our budget is $12,000"},
+            "interest": {"value": "budget", "evidence": "Our budget is $12,000"},
+        },
+        accepted={"budget": "$12,000"},
+        rejected={"interest": sales_extraction._NON_SUBSTANTIVE_INTEREST_REASON},
+        expected_score=15,
+    )
+
+
+@pytest.mark.parametrize(
+    "query,value,evidence,expected_reason",
+    [
+        ("Our budget is $12,000. Please help.", "budget", "Our budget is $12,000", sales_extraction._NON_SUBSTANTIVE_INTEREST_REASON),
+        ("Our budget is $12,000. Please help.", "Our budget", "Our budget is $12,000", sales_extraction._NON_SUBSTANTIVE_INTEREST_REASON),
+        ("Our timeline is September.", "timeline", "Our timeline is September", sales_extraction._NON_SUBSTANTIVE_INTEREST_REASON),
+        ("My contact phone is +1 415 555 0182.", "contact phone", "My contact phone is +1 415 555 0182", sales_extraction._NON_SUBSTANTIVE_INTEREST_REASON),
+        ("My email address is asha.patel@example.com.", "email address", "My email address is asha.patel@example.com", sales_extraction._NON_SUBSTANTIVE_INTEREST_REASON),
+        ("Email me at asha.patel@example.com.", "asha.patel@example.com", "asha.patel@example.com", sales_extraction._UNSUPPORTED_EVIDENCE_REASON),
+        ("My phone is +1 415 555 0182.", "+1 415 555 0182", "+1 415 555 0182", sales_extraction._NON_SUBSTANTIVE_INTEREST_REASON),
+    ],
+    ids=[
+        "bare-budget",
+        "possessive-our-budget",
+        "bare-timeline",
+        "contact-phone-label",
+        "email-address-label",
+        "email-identifier",
+        "phone-identifier",
+    ],
+)
+def test_revision7_non_substantive_interest_labels_and_contact_ids_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    query: str,
+    value: str,
+    evidence: str,
+    expected_reason: str,
+) -> None:
+    _mock_candidate(monkeypatch, "interest", value, evidence)
+    extracted = asyncio.run(sales_extraction.extract_lead(query))
+    assert extracted.status == "success"
+    assert extracted.fields.interest is None
+    assert extracted.rejected_fields == {"interest": expected_reason}
+    assert "interest" not in extracted.evidence
+
+    agent_result = asyncio.run(sales_agent.run_agent(_request(query)))
+    sales = agent_result.metadata["sales"]
+    assert sales["fields"]["interest"] is None
+    assert sales["rejected_fields"] == {"interest": expected_reason}
+    assert "interest" not in sales["evidence"]
+    assert sales["completeness_breakdown"]["interest"] == 0
+    assert sales["lead_data_completeness_score"] == 0
+    assert sales["missing_fields"] == [*LEAD_FIELD_NAMES, "source"]
+    assert sales["invalid_fields"] == []
+    assert agent_result.answer.startswith("No usable lead details were found.")
+
+
+@pytest.mark.parametrize(
+    "query,value,evidence",
+    [
+        ("We need budget management software.", "budget management software", "need budget management software"),
+        ("We are interested in budgeting software.", "budgeting software", "interested in budgeting software"),
+        ("We need email automation.", "email automation", "need email automation"),
+        ("We are looking for a phone system.", "phone system", "phone system"),
+        ("We want a timeline planning tool.", "timeline planning tool", "timeline planning tool"),
+        ("I want CRM.", "CRM", "want CRM"),
+    ],
+    ids=[
+        "budget-management-software",
+        "budgeting-software",
+        "email-automation",
+        "phone-system",
+        "timeline-planning-tool",
+        "crm",
+    ],
+)
+def test_revision7_legitimate_interest_phrases_preserved(
+    monkeypatch: pytest.MonkeyPatch,
+    query: str,
+    value: str,
+    evidence: str,
+) -> None:
+    _assert_accepted_in_both_paths(
+        monkeypatch,
+        field="interest",
+        query=query,
+        value=value,
+        evidence=evidence,
+        points=20,
+    )

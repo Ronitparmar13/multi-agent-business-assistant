@@ -1,0 +1,47 @@
+# Dedicated local staging stack for Sales Agent PostgreSQL + SMTP sandbox testing.
+# Intentionally separate from the root docker-compose.yml placeholder.
+#
+# LOCAL DEVELOPMENT ONLY — do NOT use these default credentials in production.
+# Ports are bound to 127.0.0.1 only so services are not exposed on the LAN.
+#
+# Usage:
+#   docker compose -f docker-compose.sales-staging.yml up -d
+#   docker compose -f docker-compose.sales-staging.yml ps
+#   docker compose -f docker-compose.sales-staging.yml down -v
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: maba-sales-postgres
+    environment:
+      POSTGRES_DB: ${SALES_POSTGRES_DB:-sales_staging}
+      POSTGRES_USER: ${SALES_POSTGRES_USER:-sales_dev}
+      POSTGRES_PASSWORD: ${SALES_POSTGRES_PASSWORD:-local_dev_only_change_me}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - sales_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SALES_POSTGRES_USER:-sales_dev} -d ${SALES_POSTGRES_DB:-sales_staging}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: maba-sales-mailpit
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+      MP_MAX_MESSAGES: "500"
+    ports:
+      - "127.0.0.1:1025:1025"  # SMTP sandbox port
+      - "127.0.0.1:8025:8025"  # Web inbox UI (http://127.0.0.1:8025)
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  sales_pgdata:

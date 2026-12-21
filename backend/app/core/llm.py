@@ -38,11 +38,17 @@ def reset_nvidia_client() -> None:
     _client = None
 
 
-def generate_response(messages: list[dict[str, Any]]) -> AIMessage:
+def generate_response(
+    messages: list[dict[str, Any]],
+    *,
+    model: str | None = None,
+) -> AIMessage:
     """Generate a chat completion using the configured NVIDIA model.
 
     Args:
         messages: OpenAI-style system/user/assistant dicts.
+        model: Optional model override reusing the same shared NVIDIA client.
+            Defaults to ``settings.nvidia_model`` when omitted.
 
     Returns:
         AIMessage with the model’s user-visible content only.
@@ -50,10 +56,11 @@ def generate_response(messages: list[dict[str, Any]]) -> AIMessage:
     settings = get_settings()
     settings.require_nvidia_api_key()
     client = get_nvidia_client()
+    target_model = (model or "").strip() or settings.nvidia_model
 
     try:
         response = client.chat.completions.create(
-            model=settings.nvidia_model,
+            model=target_model,
             messages=messages,
             temperature=settings.nvidia_temperature,
             max_tokens=settings.nvidia_max_tokens,

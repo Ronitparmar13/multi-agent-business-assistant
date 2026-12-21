@@ -27,6 +27,8 @@ MAIN_ROUTER_HANDOFF_TARGET = "main_router"
 SUPPORT_COLLECTION_NAME = "novatech_support"
 SUPPORT_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 SUPPORT_NVIDIA_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+# Provisional preferred generation model for Sales follow-up drafts (paired benchmark winner).
+SALES_NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
 NVIDIA_DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
 # Reserved shared vector-store path (unused by Support RAG today).
