@@ -1,6 +1,6 @@
 # Multi-Agent AI Business Assistant
 
-**WeIntern Team 2** — Modular multi-agent assistant with shared contracts, Support RAG, and the integrated Sales Agent workflow (FastAPI API, JWT auth, PostgreSQL/SQLite migrations, guarded SMTP follow-up workflow, and Sales Rep React workspace).
+**WeIntern Team 2** — Modular multi-agent assistant with shared contracts, Support RAG, Sales Agent workflow, and the integrated **Analytics Agent with Safe Code Execution** (FastAPI API, JWT auth, PostgreSQL/SQLite migrations, isolated pandas sandbox, Plotly-compatible charts, and React workspace).
 
 > **Deployment status:** Code and automated tests are implemented for the Sales Agent API, JWT verifier, database schema, Mailpit/PostgreSQL local staging config, and Sales Rep frontend. **Production deployment still requires external identity provider (IdP) configuration, managed PostgreSQL credentials, and production SMTP credentials via a secret manager.** Do not deploy with local-dev compose defaults.
 
@@ -8,12 +8,14 @@
 
 - `backend/app/core/` — `Settings`, constants, shared NVIDIA client (`llm.py`), JWT verifier (`auth.py`), DB-backed rate limiter & audit logger (`security.py`).
 - `backend/app/database/` — SQLAlchemy `Base`, session factory, canonical ORM models (`Lead`, `FollowUpDraft`, `AuditLog`, `RateLimitBucket`), and workspace-scoped repositories.
-- `backend/app/api/` — Versioned FastAPI Sales API (`/api/v1/sales/...`), strict Pydantic schemas, and auth/rate-limit dependencies.
-- `backend/app/main.py` — FastAPI app factory, health endpoints (`/health/live`, `/health/ready`), CORS, body-size cap, security headers, sanitized error handlers.
+- `backend/app/api/` — Versioned FastAPI Sales API (`/api/v1/sales/...`) and Analytics API (`/api/v1/analytics/...`), strict Pydantic schemas, and auth/rate-limit dependencies.
+- `backend/app/main.py` — FastAPI app factory, health endpoints (`/health/live`, `/health/ready`), CORS, body-size cap (64 KiB JSON default; configured upload cap only on `POST /api/v1/analytics/datasets`), security headers, sanitized error handlers.
 - `backend/app/agents/sales_agent/` — Extraction, deterministic validation, completeness & qualification scoring, auth boundary, workflow orchestration, follow-up drafts, and SMTP provider.
+- `backend/app/agents/analytics_agent/` — CSV/XLSX ingestion, profiling, LLM structured planner, allowlisted pandas executor, Plotly-compatible chart builder, isolated sandbox worker, workspace cache, service, and `run_agent`.
+- `backend/app/tools/analytics/` — Reusable file/path validation, zip-bomb/XXE guards, formula-safe export, and allowlisted pandas operations.
 - `backend/app/agents/support_agent/` — Support RAG standalone package (unchanged).
-- `backend/alembic/` — Schema migrations (`20251216_0001` → `20251219_0002` → `20251219_0003`).
-- `frontend/` — Minimal Vite + React + TypeScript Sales Rep workspace.
+- `backend/alembic/` — Schema migrations (`20251216_0001` → `20251219_0002` → `20251219_0003` → `20251219_0004` → `20251221_0005`).
+- `frontend/` — Vite + React + TypeScript workspace with authenticated switcher for **Sales Agent** and **Analytics Agent**.
 - `docker-compose.sales-staging.yml` — Local PostgreSQL 16 + Mailpit SMTP sandbox stack (loopback-only).
 - `docs/architecture/sales_agent_v2.md` — Sales Agent architecture and operational recovery docs.
 
@@ -59,6 +61,9 @@ cd frontend && npm run lint && npm run typecheck && npm test && npm run build
 
 ## Documentation
 
+- [Analytics Agent README](backend/app/agents/analytics_agent/README.md)
+- [Analytics Agent Architecture & Sandbox Security](docs/architecture/analytics_agent.md)
+- [Analytics Agent Evaluation Suite](backend/evaluation/analytics_agent/README.md)
 - [Sales Agent README](backend/app/agents/sales_agent/README.md)
 - [Sales Agent v2 Architecture & Recovery](docs/architecture/sales_agent_v2.md)
 - [Project Architecture](PROJECT_ARCHITECTURE.md)

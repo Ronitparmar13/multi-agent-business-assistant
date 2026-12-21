@@ -52,6 +52,8 @@ distro==1.9.0
     #   posthog
 durationpy==0.12
     # via kubernetes
+et-xmlfile==2.0.0
+    # via openpyxl
 fastapi==0.115.6
     # via
     #   -r requirements.in
@@ -166,6 +168,7 @@ numpy==2.5.5
     #   chroma-hnswlib
     #   chromadb
     #   onnxruntime
+    #   pandas
     #   scikit-learn
     #   scipy
     #   transformers
@@ -174,6 +177,8 @@ oauthlib==4.0.1
 onnxruntime==1.32.0
     # via chromadb
 openai==1.109.1
+    # via -r requirements.in
+openpyxl==3.1.5
     # via -r requirements.in
 opentelemetry-api==1.46.1
     # via
@@ -236,6 +241,8 @@ packaging==25.0
     #   opentelemetry-instrumentation
     #   pytest
     #   transformers
+pandas==2.3.3
+    # via -r requirements.in
 pillow==13.0.0
     # via sentence-transformers
 pluggy==1.7.0
@@ -284,12 +291,18 @@ pyproject-hooks==1.3.3
 pytest==8.3.4
     # via -r requirements.in
 python-dateutil==4.0.0
-    # via kubernetes
+    # via
+    #   kubernetes
+    #   pandas
 python-dotenv==1.0.1
     # via
     #   -r requirements.in
     #   pydantic-settings
     #   uvicorn
+python-multipart==0.0.37
+    # via -r requirements.in
+pytz==2026.6
+    # via pandas
 pyyaml==6.0.5
     # via
     #   chromadb
@@ -389,7 +402,9 @@ typing-extensions==4.16.0
     #   sqlalchemy
     #   torch
 tzdata==2026.6
-    # via python-dateutil
+    # via
+    #   pandas
+    #   python-dateutil
 urllib3==2.8.1
     # via
     #   kubernetes

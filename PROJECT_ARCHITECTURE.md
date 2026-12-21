@@ -256,3 +256,16 @@ Foundation tests (from `backend/`):
 ```bash
 python3.12 -m pytest
 ```
+
+---
+
+## 11. Addendum — Analytics Agent & Safe Code Execution (`feature/analytics-agent`)
+
+The sections above reflect the original Milestone 0 snapshot. Since then, Sales Agent (`PR #1–#3`) and Analytics Agent (`feature/analytics-agent`) have been implemented on top of the shared foundation:
+
+- **FastAPI app (`backend/app/main.py`):** live with `/health/live`, `/health/ready`, `/api/v1/sales/...`, and `/api/v1/analytics/...`.
+- **Canonical ORM & migrations (`backend/app/database/models.py`, `backend/alembic/`):** `leads`, `follow_up_drafts`, `audit_logs`, `rate_limit_buckets`, `analytics_datasets`, `analytics_queries` (`20251216_0001` → `20251221_0005`).
+- **Analytics Agent (`backend/app/agents/analytics_agent/`, `backend/app/tools/analytics/`):** CSV/XLSX ingestion with zip-bomb/XXE guards, deterministic profiling, shared NVIDIA LLM structured planner (`AnalysisPlan`), allowlisted pandas execution inside an isolated `python -I` subprocess sandbox (plus optional hardened Docker runner), Plotly-compatible chart specs, workspace-scoped cache, formula-safe CSV export, and canonical `async def run_agent(request: AgentRequest) -> AgentResult`.
+- **Frontend (`frontend/src/`):** authenticated React/Vite/TypeScript shell switching between **Sales Agent** (`features/leads/`) and **Analytics Agent** (`features/analytics/`), sharing memory-only Bearer JWT auth.
+- **Detailed docs:** see [docs/architecture/analytics_agent.md](docs/architecture/analytics_agent.md) and [backend/app/agents/analytics_agent/README.md](backend/app/agents/analytics_agent/README.md).
+- **Still Planned (overall platform):** unified main Router (`route_request`), Support RAG wrapper on `AgentRequest`/`AgentResult`, conversation memory subsystem, streaming chat UI, and human-handoff queue UI.
