@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.routes.analytics import router as analytics_router
 from app.api.routes.sales import router as sales_router
 from app.core.config import Settings, get_settings
 from app.database.session import get_engine, reset_engine
@@ -60,7 +61,7 @@ def create_app(
             CORSMiddleware,
             allow_origins=cors_origins,
             allow_credentials=False,
-            allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+            allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
             expose_headers=["X-Request-ID", "Retry-After"],
         )
@@ -76,6 +77,13 @@ def create_app(
         request.state.request_id = request_id
 
         max_bytes = runtime_settings.api_max_request_body_bytes
+        if request.method == "POST" and request.url.path == "/api/v1/analytics/datasets":
+            # Allow configured dataset upload cap (+256 KiB multipart framing overhead)
+            # strictly on the dataset upload route; all other endpoints keep the 64 KiB cap.
+            max_bytes = max(
+                max_bytes,
+                int(runtime_settings.analytics_max_upload_size_mb) * 1024 * 1024 + 262_144,
+            )
         if request.method in {"POST", "PUT", "PATCH"}:
             content_length_raw = request.headers.get("content-length")
             if content_length_raw is not None:
@@ -181,6 +189,7 @@ def create_app(
         return {"status": "ok", "database": "ok"}
 
     app.include_router(sales_router)
+    app.include_router(analytics_router)
     return app
 
 

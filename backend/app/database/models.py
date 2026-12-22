@@ -310,3 +310,137 @@ class FollowUpDraft(Base):
         onupdate=_utcnow,
         server_default=func.now(),
     )
+
+
+class AnalyticsDatasetStatus(str, enum.Enum):
+    READY = "ready"
+    DELETED = "deleted"
+
+
+ANALYTICS_DATASET_STATUS_VALUES = tuple(s.value for s in AnalyticsDatasetStatus)
+ANALYTICS_DATASET_STATUS_CHECK_SQL = "status IN ({})".format(
+    ", ".join(f"'{value}'" for value in ANALYTICS_DATASET_STATUS_VALUES)
+)
+
+
+class AnalyticsDataset(Base):
+    """Workspace-scoped uploaded CSV/XLSX dataset metadata and profile."""
+
+    __tablename__ = "analytics_datasets"
+    __table_args__ = (
+        CheckConstraint(
+            ANALYTICS_DATASET_STATUS_CHECK_SQL,
+            name="ck_analytics_datasets_status_valid",
+        ),
+        CheckConstraint(
+            "file_type IN ('csv', 'xlsx')",
+            name="ck_analytics_datasets_file_type_valid",
+        ),
+        CheckConstraint("file_size_bytes > 0", name="ck_analytics_datasets_size_pos"),
+        CheckConstraint("row_count >= 0", name="ck_analytics_datasets_rows_nonneg"),
+        CheckConstraint("column_count >= 0", name="ck_analytics_datasets_cols_nonneg"),
+        Index("ix_analytics_datasets_workspace_id", "workspace_id"),
+        Index("ix_analytics_datasets_workspace_status", "workspace_id", "status"),
+        Index("ix_analytics_datasets_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid.uuid4()),
+    )
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    file_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    sheet_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    available_sheets: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    column_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    schema_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    profile_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    uploaded_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=AnalyticsDatasetStatus.READY.value,
+        server_default=AnalyticsDatasetStatus.READY.value,
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=func.now(),
+    )
+
+
+class AnalyticsQueryStatus(str, enum.Enum):
+    SUCCESS = "success"
+    CLARIFICATION_NEEDED = "clarification_needed"
+    UNSUPPORTED = "unsupported"
+    REJECTED_UNSAFE = "rejected_unsafe"
+    FAILED = "failed"
+
+
+ANALYTICS_QUERY_STATUS_VALUES = tuple(s.value for s in AnalyticsQueryStatus)
+ANALYTICS_QUERY_STATUS_CHECK_SQL = "status IN ({})".format(
+    ", ".join(f"'{value}'" for value in ANALYTICS_QUERY_STATUS_VALUES)
+)
+
+
+class AnalyticsQuery(Base):
+    """Workspace-scoped analytics query history and bounded result metadata."""
+
+    __tablename__ = "analytics_queries"
+    __table_args__ = (
+        CheckConstraint(
+            ANALYTICS_QUERY_STATUS_CHECK_SQL,
+            name="ck_analytics_queries_status_valid",
+        ),
+        Index("ix_analytics_queries_workspace_dataset", "workspace_id", "dataset_id"),
+        Index("ix_analytics_queries_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid.uuid4()),
+    )
+    dataset_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("analytics_datasets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_plan_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    cache_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    result_meta_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    result_payload_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    model_used: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )

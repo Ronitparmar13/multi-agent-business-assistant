@@ -9,6 +9,20 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.constants import (
+    ANALYTICS_DEFAULT_MODEL,
+    ANALYTICS_DEFAULT_SANDBOX_MODE,
+    ANALYTICS_MAX_CELLS,
+    ANALYTICS_MAX_CHART_POINTS,
+    ANALYTICS_MAX_COLUMNS,
+    ANALYTICS_MAX_EXECUTION_SECONDS,
+    ANALYTICS_MAX_MEMORY_MB,
+    ANALYTICS_MAX_OUTPUT_BYTES,
+    ANALYTICS_MAX_RESULT_ROWS,
+    ANALYTICS_MAX_ROWS,
+    ANALYTICS_MAX_SHEETS,
+    ANALYTICS_MAX_ZIP_RATIO,
+    ANALYTICS_MAX_ZIP_UNCOMPRESSED_BYTES,
+    MAX_UPLOAD_SIZE_MB,
     NVIDIA_DEFAULT_BASE_URL,
     SALES_NVIDIA_MODEL,
     SUPPORT_NVIDIA_MODEL,
@@ -38,6 +52,7 @@ class Settings(BaseSettings):
     nvidia_base_url: str = Field(default=NVIDIA_DEFAULT_BASE_URL)
     nvidia_model: str = Field(default=SUPPORT_NVIDIA_MODEL)
     sales_draft_model: str = Field(default=SALES_NVIDIA_MODEL)
+    analytics_model: str = Field(default=ANALYTICS_DEFAULT_MODEL)
     nvidia_temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     nvidia_max_tokens: int = Field(default=1500, gt=0)
     nvidia_timeout: float = Field(default=120.0, gt=0)
@@ -69,6 +84,47 @@ class Settings(BaseSettings):
     rate_limit_lead_create_per_window: int = Field(default=30, ge=1, le=10000)
     rate_limit_draft_generate_per_window: int = Field(default=20, ge=1, le=10000)
     rate_limit_email_send_per_window: int = Field(default=10, ge=1, le=10000)
+    rate_limit_analytics_upload_per_window: int = Field(default=15, ge=1, le=10000)
+    rate_limit_analytics_query_per_window: int = Field(default=40, ge=1, le=10000)
+
+    # Analytics Agent upload, dimension, output, and sandbox limits.
+    analytics_storage_dir: str = Field(
+        default=str(REPO_ROOT / "storage" / "uploads" / "analytics")
+    )
+    analytics_max_upload_size_mb: int = Field(
+        default=MAX_UPLOAD_SIZE_MB, ge=1, le=200
+    )
+    analytics_max_rows: int = Field(default=ANALYTICS_MAX_ROWS, ge=10, le=1_000_000)
+    analytics_max_columns: int = Field(default=ANALYTICS_MAX_COLUMNS, ge=2, le=2_000)
+    analytics_max_cells: int = Field(default=ANALYTICS_MAX_CELLS, ge=100, le=20_000_000)
+    analytics_max_sheets: int = Field(default=ANALYTICS_MAX_SHEETS, ge=1, le=100)
+    analytics_max_zip_ratio: float = Field(
+        default=ANALYTICS_MAX_ZIP_RATIO, ge=1.0, le=1_000.0
+    )
+    analytics_max_zip_uncompressed_bytes: int = Field(
+        default=ANALYTICS_MAX_ZIP_UNCOMPRESSED_BYTES,
+        ge=1024 * 1024,
+        le=512 * 1024 * 1024,
+    )
+    analytics_max_result_rows: int = Field(
+        default=ANALYTICS_MAX_RESULT_ROWS, ge=10, le=5_000
+    )
+    analytics_max_chart_points: int = Field(
+        default=ANALYTICS_MAX_CHART_POINTS, ge=10, le=2_000
+    )
+    analytics_max_execution_seconds: int = Field(
+        default=ANALYTICS_MAX_EXECUTION_SECONDS, ge=1, le=120
+    )
+    analytics_max_memory_mb: int = Field(
+        default=ANALYTICS_MAX_MEMORY_MB, ge=128, le=4096
+    )
+    analytics_max_output_bytes: int = Field(
+        default=ANALYTICS_MAX_OUTPUT_BYTES, ge=65_536, le=16 * 1024 * 1024
+    )
+    analytics_sandbox_mode: str = Field(default=ANALYTICS_DEFAULT_SANDBOX_MODE)
+    analytics_sandbox_docker_image: str = Field(default="python:3.12-slim")
+    analytics_cache_max_entries: int = Field(default=256, ge=0, le=4096)
+    analytics_cache_ttl_seconds: int = Field(default=300, ge=0, le=86400)
 
     smtp_host: str = Field(default="")
     smtp_port: int = Field(default=587, ge=1, le=65535)
@@ -82,7 +138,15 @@ class Settings(BaseSettings):
     langsmith_api_key: str = Field(default="")
     langsmith_tracing: bool = Field(default=False)
 
-    @field_validator("nvidia_base_url", "nvidia_model", "sales_draft_model", "database_url")
+    @field_validator(
+        "nvidia_base_url",
+        "nvidia_model",
+        "sales_draft_model",
+        "analytics_model",
+        "analytics_storage_dir",
+        "analytics_sandbox_mode",
+        "database_url",
+    )
     @classmethod
     def not_blank(cls, value: str) -> str:
         stripped = value.strip()
@@ -91,6 +155,14 @@ class Settings(BaseSettings):
         if stripped.lower().startswith(("http://", "https://")):
             return stripped.rstrip("/")
         return stripped
+
+    @field_validator("analytics_sandbox_mode")
+    @classmethod
+    def valid_sandbox_mode(cls, value: str) -> str:
+        mode = value.strip().lower()
+        if mode not in {"subprocess", "docker"}:
+            raise ValueError("analytics_sandbox_mode must be 'subprocess' or 'docker'")
+        return mode
 
     def require_nvidia_api_key(self) -> str:
         """Raise the same class of error Support RAG uses when the key is missing."""

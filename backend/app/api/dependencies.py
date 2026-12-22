@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from pathlib import Path
+
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.exc import SQLAlchemyError
@@ -64,6 +66,18 @@ def get_extract_fn(request: Request) -> ExtractFn | None:
 
 def get_draft_llm_fn(request: Request) -> DraftLLMFn | None:
     return getattr(request.app.state, "draft_llm_fn", None)
+
+
+def get_analytics_llm_fn(request: Request) -> Any:
+    return getattr(request.app.state, "analytics_llm_fn", None)
+
+
+def get_analytics_storage_dir(request: Request) -> Path | None:
+    return getattr(request.app.state, "analytics_storage_dir", None)
+
+
+def get_analytics_query_cache(request: Request) -> Any:
+    return getattr(request.app.state, "analytics_query_cache", None)
 
 
 def get_request_id(request: Request) -> str | None:
