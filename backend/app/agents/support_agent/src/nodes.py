@@ -1,5 +1,5 @@
-from retriever import retrieve_documents
-from llm import generate_response
+from app.agents.support_agent.src.retriever import retrieve_documents
+from app.core.llm import generate_response
 
 
 def retrieve_node(state):
@@ -17,7 +17,9 @@ def retrieve_node(state):
         "sources": [
             {
                 "source": doc["source"],
-                "page": doc["page"]
+                "page": doc["page"],
+                "chunk_id": doc["chunk_id"],
+                "quote": doc["content"][:300]
             }
             for doc in documents
         ]

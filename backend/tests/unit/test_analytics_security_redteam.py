@@ -107,13 +107,29 @@ def test_sandbox_env_strips_all_application_secrets(
         assert var not in env
 
 
-def test_sandbox_audit_hook_blocks_network_subprocess_and_sensitive_files(tmp_path: Path) -> None:
+
+def test_sandbox_audit_hook_blocks_network_subprocess_and_sensitive_files(
+    tmp_path: Path,
+) -> None:
     ds_path = tmp_path / "dataset.csv"
     ds_path.write_text("a,b\n1,2\n", encoding="utf-8")
+
     backend_root = BACKEND_APP.parent
 
+    # Use paths that are meaningful on both Windows and Linux.
+    passwd_path = Path(tmp_path.anchor) / "etc" / "passwd"
+    dotenv_path = Path(tmp_path.anchor) / ".env"
+
+    # A sibling of tmp_path is outside the permitted sandbox directory.
+    outside_write_path = (
+        tmp_path.parent / f"{tmp_path.name}_evil_maba_write.txt"
+    )
+
+    if outside_write_path.exists():
+        outside_write_path.unlink()
+
     script = (
-        f"import sys, socket, subprocess, os\n"
+        f"import sys, socket, subprocess, os, json\n"
         f"from pathlib import Path\n"
         f"sys.path.insert(0, {str(backend_root)!r})\n"
         f"from app.agents.analytics_agent._sandbox_worker import _install_audit_guard\n"
@@ -126,13 +142,14 @@ def test_sandbox_audit_hook_blocks_network_subprocess_and_sensitive_files(tmp_pa
         f"    except PermissionError:\n"
         f"        checks.append((name, 'BLOCKED'))\n"
         f"check('socket', lambda: socket.create_connection(('127.0.0.1', 80), timeout=0.2))\n"
-        f"check('subprocess', lambda: subprocess.Popen(['/bin/echo', 'x']))\n"
+        f"check('subprocess', lambda: subprocess.Popen([sys.executable, '-c', 'pass']))\n"
         f"check('system', lambda: os.system('echo x'))\n"
-        f"check('passwd', lambda: open('/etc/passwd', 'r').read())\n"
-        f"check('dotenv', lambda: open('/tmp/fake.env', 'r').read())\n"
-        f"check('outside_write', lambda: open('/var/tmp/evil_maba_write.txt', 'w').write('x'))\n"
-        f"import json; print(json.dumps(checks))\n"
+        f"check('passwd', lambda: open({str(passwd_path)!r}, 'r').read())\n"
+        f"check('dotenv', lambda: open({str(dotenv_path)!r}, 'r').read())\n"
+        f"check('outside_write', lambda: open({str(outside_write_path)!r}, 'w').write('x'))\n"
+        f"print(json.dumps(checks))\n"
     )
+
     proc = subprocess.run(
         [sys.executable, "-I", "-c", script],
         capture_output=True,
@@ -140,7 +157,9 @@ def test_sandbox_audit_hook_blocks_network_subprocess_and_sensitive_files(tmp_pa
         timeout=10,
         check=True,
     )
+
     results = dict(json.loads(proc.stdout.strip()))
+
     assert results == {
         "socket": "BLOCKED",
         "subprocess": "BLOCKED",
@@ -149,7 +168,8 @@ def test_sandbox_audit_hook_blocks_network_subprocess_and_sensitive_files(tmp_pa
         "dotenv": "BLOCKED",
         "outside_write": "BLOCKED",
     }
-    assert not Path("/var/tmp/evil_maba_write.txt").exists()
+
+    assert not outside_write_path.exists()
 
 
 def test_sandbox_enforces_wall_clock_timeout(tmp_path: Path) -> None:
@@ -287,17 +307,48 @@ def test_xlsx_attack_vectors_path_traversal_encrypted_and_sharedstrings_xxe() ->
     assert exc.value.code == "unsafe_xml"
 
 
+
 def test_symlink_escape_rejected(tmp_path: Path) -> None:
     storage_dir = tmp_path / "storage"
-    key, _ = store_dataset_file(storage_dir, "ws-a", "csv", b"a,b\n1,2\n")
-    target = resolve_workspace_storage_path(storage_dir, "ws-a", key)
+
+    key, _ = store_dataset_file(
+        storage_dir,
+        "ws-a",
+        "csv",
+        b"a,b\n1,2\n",
+    )
+
+    target = resolve_workspace_storage_path(
+        storage_dir,
+        "ws-a",
+        key,
+    )
+
     outside = tmp_path / "outside.csv"
     outside.write_text("secret\n", encoding="utf-8")
+
     target.unlink()
-    os.symlink(outside, target)
+
+    try:
+        os.symlink(outside, target)
+
+    except OSError as exc:
+        # Windows may require Developer Mode or elevated privileges.
+        if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+            pytest.skip(
+                "Windows does not permit symbolic-link creation in this "
+                "environment. Run with Developer Mode enabled to execute "
+                "the symlink security assertion."
+            )
+        raise
 
     with pytest.raises(DatasetValidationError) as exc:
-        resolve_workspace_storage_path(storage_dir, "ws-a", key)
+        resolve_workspace_storage_path(
+            storage_dir,
+            "ws-a",
+            key,
+        )
+
     assert exc.value.code == "path_traversal"
 
 
