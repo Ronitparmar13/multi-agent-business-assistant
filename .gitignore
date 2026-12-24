@@ -42,3 +42,6 @@ storage/uploads/*
 
 evaluation/results/*
 !evaluation/results/.gitkeep
+
+# Shared memory ChromaDB runtime data
+/storage/chroma/memory/

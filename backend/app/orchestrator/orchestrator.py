@@ -1,8 +1,8 @@
-
 """Single-turn LangGraph orchestration for specialist agents."""
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +15,9 @@ from app.orchestrator.router import route_request
 from app.orchestrator.state import AgentState
 from app.schemas.agent import AgentRequest, AgentResult
 from app.schemas.routing import RoutingDecision
+from app.services.memory.service import get_memory_service
+
+logger = logging.getLogger(__name__)
 
 
 def _initial_state(request: AgentRequest) -> AgentState:
@@ -47,7 +50,7 @@ async def run_orchestrator(
     settings: Settings | None = None,
     storage_dir: Path | None = None,
 ) -> AgentResult:
-    """Classify and dispatch one specialist for the current request."""
+    """Classify, retrieve relevant memories, and dispatch one specialist."""
 
     async def classify_node(_: AgentState) -> AgentState:
         decision = await route_request(request)
@@ -58,6 +61,34 @@ async def run_orchestrator(
             "handoff_required": decision.handoff_required,
             "handoff_reason": decision.reason or "",
         }
+
+    def retrieve_memory_node(state: AgentState) -> AgentState:
+        """Retrieve memories scoped to the authenticated user."""
+
+        if actor is None or db is None:
+            return {"retrieved_memories": []}
+
+        try:
+            memory_service = get_memory_service()
+
+            memories = memory_service.retrieve_memories(
+                db,
+                actor=actor,
+                query=state["query"],
+            )
+
+            logger.info(
+                "Retrieved %d memories for the authenticated user.",
+                len(memories),
+            )
+
+            return {"retrieved_memories": memories}
+
+        except Exception:
+            logger.exception(
+                "Memory retrieval failed. Continuing without memory context."
+            )
+            return {"retrieved_memories": []}
 
     async def dispatch_node(state: AgentState) -> AgentState:
         decision = RoutingDecision(
@@ -94,10 +125,12 @@ async def run_orchestrator(
     workflow = StateGraph(AgentState)
 
     workflow.add_node("classify", classify_node)
+    workflow.add_node("retrieve_memory", retrieve_memory_node)
     workflow.add_node("dispatch", dispatch_node)
 
     workflow.add_edge(START, "classify")
-    workflow.add_edge("classify", "dispatch")
+    workflow.add_edge("classify", "retrieve_memory")
+    workflow.add_edge("retrieve_memory", "dispatch")
     workflow.add_edge("dispatch", END)
 
     graph = workflow.compile()

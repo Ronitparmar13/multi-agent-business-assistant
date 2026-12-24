@@ -127,3 +127,177 @@ def test_request_scoped_services_are_passed_to_dispatch(monkeypatch):
     )
 
     assert captured["db"] is sentinel_db
+
+def test_orchestrator_retrieves_memories_before_dispatch(monkeypatch):
+    calls = []
+    actor = object()
+    db = object()
+
+    expected_memories = [
+        {
+            "memory_id": "memory-001",
+            "content": "The user prefers concise answers.",
+            "memory_type": "communication_preference",
+            "source_agent": "support",
+            "confidence": 0.9,
+            "similarity": 0.85,
+        }
+    ]
+
+    class FakeMemoryService:
+        def retrieve_memories(self, session, *, actor, query):
+            calls.append("memory")
+
+            assert session is db
+            assert actor is actor_context
+            assert query == "What is the refund policy?"
+
+            return expected_memories
+
+    actor_context = actor
+
+    async def fake_route(request):
+        calls.append("classify")
+        return RoutingDecision(
+            selected_agent=AgentName.SUPPORT,
+            confidence=0.9,
+        )
+
+    async def fake_dispatch(request, decision, **kwargs):
+        calls.append("dispatch")
+
+        return AgentResult(
+            answer="Refund policy retrieved.",
+            selected_agent=AgentName.SUPPORT,
+            confidence=0.9,
+        )
+
+    monkeypatch.setattr(
+        "app.orchestrator.orchestrator.route_request",
+        fake_route,
+    )
+    monkeypatch.setattr(
+        "app.orchestrator.orchestrator.dispatch_agent",
+        fake_dispatch,
+    )
+    monkeypatch.setattr(
+        "app.orchestrator.orchestrator.get_memory_service",
+        lambda: FakeMemoryService(),
+    )
+
+    result = asyncio.run(
+        run_orchestrator(
+            make_request(),
+            actor=actor,
+            db=db,
+        )
+    )
+
+    assert result.selected_agent == AgentName.SUPPORT
+    assert calls == ["classify", "memory", "dispatch"]
+
+
+def test_orchestrator_skips_memory_without_actor_or_db(monkeypatch):
+    dispatch_calls = []
+
+    async def fake_route(request):
+        return RoutingDecision(
+            selected_agent=AgentName.SUPPORT,
+            confidence=0.9,
+        )
+
+    async def fake_dispatch(request, decision, **kwargs):
+        dispatch_calls.append(True)
+
+        return AgentResult(
+            answer="Normal response.",
+            selected_agent=AgentName.SUPPORT,
+        )
+
+    def unexpected_memory_service():
+        raise AssertionError(
+            "Memory service should not be initialized without actor and db."
+        )
+
+    monkeypatch.setattr(
+        "app.orchestrator.orchestrator.route_request",
+        fake_route,
+    )
+    monkeypatch.setattr(
+        "app.orchestrator.orchestrator.dispatch_agent",
+        fake_dispatch,
+    )
+    monkeypatch.setattr(
+        "app.orchestrator.orchestrator.get_memory_service",
+        unexpected_memory_service,
+    )
+
+    # Missing actor.
+    result_without_actor = asyncio.run(
+        run_orchestrator(
+            make_request(),
+            actor=None,
+            db=object(),
+        )
+    )
+
+    # Missing database session.
+    result_without_db = asyncio.run(
+        run_orchestrator(
+            make_request(),
+            actor=object(),
+            db=None,
+        )
+    )
+
+    assert result_without_actor.answer == "Normal response."
+    assert result_without_db.answer == "Normal response."
+    assert len(dispatch_calls) == 2
+
+
+def test_orchestrator_continues_when_memory_retrieval_fails(monkeypatch):
+    actor = object()
+    db = object()
+    dispatch_calls = []
+
+    class FailingMemoryService:
+        def retrieve_memories(self, session, *, actor, query):
+            raise RuntimeError("Simulated memory database failure.")
+
+    async def fake_route(request):
+        return RoutingDecision(
+            selected_agent=AgentName.SUPPORT,
+            confidence=0.9,
+        )
+
+    async def fake_dispatch(request, decision, **kwargs):
+        dispatch_calls.append(True)
+
+        return AgentResult(
+            answer="Response generated without memory.",
+            selected_agent=AgentName.SUPPORT,
+        )
+
+    monkeypatch.setattr(
+        "app.orchestrator.orchestrator.route_request",
+        fake_route,
+    )
+    monkeypatch.setattr(
+        "app.orchestrator.orchestrator.dispatch_agent",
+        fake_dispatch,
+    )
+    monkeypatch.setattr(
+        "app.orchestrator.orchestrator.get_memory_service",
+        lambda: FailingMemoryService(),
+    )
+
+    result = asyncio.run(
+        run_orchestrator(
+            make_request(),
+            actor=actor,
+            db=db,
+        )
+    )
+
+    assert result.answer == "Response generated without memory."
+    assert dispatch_calls == [True]

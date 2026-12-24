@@ -25,6 +25,9 @@ class AgentState(TypedDict, total=False):
     agent_result: dict[str, Any]
     dataset_id: str
 
+    # Shared memory context (internal, authenticated)
+    retrieved_memories: list[dict[str, Any]]
+
     # SupportState-compatible fields (do not remove until Support migrates)
     intent: Literal["support", "sales", "analytics", "unknown"]
     route: Literal["retrieve", "handoff", "fallback"]

@@ -61,6 +61,25 @@ class Settings(BaseSettings):
 
     database_url: str = Field(default="sqlite:///./backend_app.db")
 
+
+    # Shared long-term memory configuration.
+    memory_enabled: bool = Field(default=True)
+    memory_extraction_enabled: bool = Field(default=True)
+
+    memory_chroma_dir: str = Field(
+        default=str(REPO_ROOT / "storage" / "chroma" / "memory")
+    )
+    memory_collection_name: str = Field(
+        default="business_assistant_memory"
+    )
+    memory_embedding_model: str = Field(
+        default="sentence-transformers/all-MiniLM-L6-v2"
+    )
+
+    memory_top_k: int = Field(default=5, ge=1, le=20)
+    memory_min_similarity: float = Field(default=0.35, ge=0.0, le=1.0)
+
+
     # Provider-independent JWT authentication (fail-closed when unconfigured).
     auth_jwt_issuer: str = Field(default="")
     auth_jwt_audience: str = Field(default="")
@@ -139,6 +158,9 @@ class Settings(BaseSettings):
     langsmith_tracing: bool = Field(default=False)
 
     @field_validator(
+        "memory_chroma_dir",
+        "memory_collection_name",
+        "memory_embedding_model",
         "nvidia_base_url",
         "nvidia_model",
         "sales_draft_model",
