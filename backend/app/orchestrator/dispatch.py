@@ -16,13 +16,26 @@ if TYPE_CHECKING:
     from app.core.config import Settings
 
 
-async def _run_support(request: AgentRequest) -> AgentResult:
+async def _run_support(
+    request: AgentRequest,
+    *,
+    communication_preferences: list[str] | None = None,
+) -> AgentResult:
     from app.agents.support_agent.adapter import run_agent
+
+    # Preserve the existing one-argument call when no preferences exist.
+    if communication_preferences:
+        return await run_agent(
+            request,
+            communication_preferences=communication_preferences,
+        )
+
     return await run_agent(request)
 
 
 async def _run_sales(request: AgentRequest) -> AgentResult:
     from app.agents.sales_agent.agent import run_agent
+
     return await run_agent(request)
 
 
@@ -31,6 +44,7 @@ async def _run_analytics(
     **kwargs: Any,
 ) -> AgentResult:
     from app.agents.analytics_agent.agent import run_agent
+
     return await run_agent(request, **kwargs)
 
 
@@ -45,6 +59,31 @@ def _handoff_result(selected_agent: str, reason: str) -> AgentResult:
     )
 
 
+def _get_communication_preferences(
+    retrieved_memories: list[dict[str, Any]] | None,
+) -> list[str]:
+    """Extract only validated communication-preference memory content."""
+
+    if not isinstance(retrieved_memories, list):
+        return []
+
+    preferences: list[str] = []
+
+    for memory in retrieved_memories:
+        if not isinstance(memory, dict):
+            continue
+
+        if memory.get("memory_type") != "communication_preference":
+            continue
+
+        content = memory.get("content")
+
+        if isinstance(content, str) and content.strip():
+            preferences.append(content.strip()[:500])
+
+    return preferences[:5]
+
+
 async def dispatch_agent(
     request: AgentRequest,
     decision: RoutingDecision,
@@ -54,6 +93,7 @@ async def dispatch_agent(
     analytics_llm_fn: Any = None,
     settings: Settings | None = None,
     storage_dir: Path | None = None,
+    retrieved_memories: list[dict[str, Any]] | None = None,
 ) -> AgentResult:
     """Dispatch to one explicitly allowed specialist."""
 
@@ -64,9 +104,18 @@ async def dispatch_agent(
         )
 
     if decision.selected_agent == AgentName.SUPPORT:
+        preferences = _get_communication_preferences(retrieved_memories)
+
+        if preferences:
+            return await _run_support(
+                request,
+                communication_preferences=preferences,
+            )
+
         return await _run_support(request)
 
     if decision.selected_agent == AgentName.SALES:
+        # Sales extraction continues to use the current user message only.
         return await _run_sales(request)
 
     if decision.selected_agent == AgentName.ANALYTICS:

@@ -106,6 +106,7 @@ async def run_orchestrator(
             analytics_llm_fn=analytics_llm_fn,
             settings=settings,
             storage_dir=storage_dir,
+            retrieved_memories=state.get("retrieved_memories", []),
         )
 
         return {
