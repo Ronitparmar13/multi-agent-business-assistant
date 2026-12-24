@@ -17,6 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.routes.analytics import router as analytics_router
 from app.api.routes.sales import router as sales_router
+from app.api.routes.chat import router as chat_router
 from app.core.config import Settings, get_settings
 from app.database.session import get_engine, reset_engine
 
@@ -190,6 +191,7 @@ def create_app(
 
     app.include_router(sales_router)
     app.include_router(analytics_router)
+    app.include_router(chat_router)
     return app
 
 

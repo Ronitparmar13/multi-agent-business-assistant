@@ -528,13 +528,62 @@ def execute_operation(
             result_df = result_df.head(row_cap)
 
         kpis = []
+
         if not result_df.empty:
             top_row = result_df.iloc[0]
             top_label = str(top_row[plan.group_by[0]])
             top_val = to_json_scalar(top_row[primary_metric])
-            kpis.append(KPIItem(label="Top Group", value=top_label, formatted_value=top_label, column=plan.group_by[0]))
-            kpis.append(KPIItem(label=primary_metric.replace("_", " ").title(), value=top_val, formatted_value=_format_number(top_val), column=primary_metric))
-            kpis.append(KPIItem(label="Groups Returned", value=int(len(result_df)), formatted_value=str(len(result_df))))
+
+            kpis.append(
+                KPIItem(
+                    label="Top Group",
+                    value=top_label,
+                    formatted_value=top_label,
+                    column=plan.group_by[0],
+                )
+            )
+            kpis.append(
+                KPIItem(
+                    label=primary_metric.replace("_", " ").title(),
+                    value=top_val,
+                    formatted_value=_format_number(top_val),
+                    column=primary_metric,
+                )
+            )
+            kpis.append(
+                KPIItem(
+                    label="Groups Returned",
+                    value=int(len(result_df)),
+                    formatted_value=str(len(result_df)),
+                )
+            )
+
+        # Add overall aggregate KPIs using all filtered rows,
+        # independently of the department-level grouping.
+        for spec in aggs:
+            if spec.func != "mean" or spec.column is None:
+                continue
+
+            overall_value = _compute_single_agg(
+                filtered_df,
+                spec,
+                type_map,
+            )
+
+            if overall_value is None:
+                continue
+
+            column_label = spec.column.replace("_", " ").title()
+
+            kpis.append(
+                KPIItem(
+                    label=f"Overall Avg {column_label}",
+                    value=overall_value,
+                    formatted_value=_format_number(overall_value),
+                    column=spec.column,
+                    aggregation="mean",
+                )
+            )
 
         return OperationOutput(
             result_df=result_df,

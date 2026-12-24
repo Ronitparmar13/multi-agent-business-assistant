@@ -15,9 +15,13 @@ from __future__ import annotations
 
 import json
 import os
-import resource
 import sys
 import tempfile
+
+try:
+    import resource
+except ImportError:
+    resource = None
 from pathlib import Path
 
 _MAX_STDIN_BYTES = 512 * 1024
@@ -49,7 +53,16 @@ _DENIED_AUDIT_EVENTS = frozenset(
 )
 
 
-def _apply_resource_limits(cpu_seconds: int, memory_mb: int, max_output_bytes: int) -> None:
+def _apply_resource_limits(
+    cpu_seconds: int,
+    memory_mb: int,
+    max_output_bytes: int,
+) -> None:
+    # Native Windows Python does not provide the resource module.
+    # The parent process still enforces the wall-clock timeout.
+    if resource is None:
+        return
+
     try:
         cpu = max(1, int(cpu_seconds))
         resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
@@ -57,54 +70,121 @@ def _apply_resource_limits(cpu_seconds: int, memory_mb: int, max_output_bytes: i
         pass
 
     try:
-        # Prevent writing large files from worker.
         max_fsize = max(64 * 1024, int(max_output_bytes))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (max_fsize, max_fsize))
+        resource.setrlimit(
+            resource.RLIMIT_FSIZE,
+            (max_fsize, max_fsize),
+        )
     except (OSError, ValueError):
         pass
 
-    # On Linux, RLIMIT_AS cleanly caps virtual address space. On macOS ARM64,
-    # OpenBLAS/NumPy reserve large virtual mappings before physical allocation,
-    # which causes benign imports to fail if capped at 512 MB.
     if sys.platform == "linux":
         try:
             mem_bytes = max(128, int(memory_mb)) * 1024 * 1024
-            resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
+            resource.setrlimit(
+                resource.RLIMIT_AS,
+                (mem_bytes, mem_bytes),
+            )
         except (OSError, ValueError):
             pass
 
 
-def _install_audit_guard(allowed_dataset_path: Path, allowed_tmp_dir: Path) -> None:
-    dataset_resolved = str(allowed_dataset_path.resolve())
-    tmp_resolved = str(allowed_tmp_dir.resolve())
+def _install_audit_guard(
+    allowed_dataset_path: Path,
+    allowed_tmp_dir: Path,
+) -> None:
+    """Restrict worker file access to the staged dataset and sandbox directory."""
+
+    dataset_resolved = os.path.normcase(
+        os.path.realpath(str(allowed_dataset_path))
+    )
+    tmp_resolved = os.path.normcase(
+        os.path.realpath(str(allowed_tmp_dir))
+    )
+
+    def _is_inside(path: str, parent: str) -> bool:
+        """Return True only when path is parent or a child of parent."""
+        try:
+            return os.path.commonpath([path, parent]) == parent
+        except (ValueError, OSError):
+            return False
+
+    def _is_sensitive_path(path: str) -> bool:
+        """Detect sensitive paths using platform-independent path parts."""
+        normalized = os.path.normcase(os.path.realpath(path))
+        parts = Path(normalized).parts
+        lower_parts = tuple(part.casefold() for part in parts)
+
+        name = Path(normalized).name.casefold()
+
+        if name in {".env", ".env.local", ".env.production"}:
+            return True
+
+        if ".ssh" in lower_parts:
+            return True
+
+        if (
+            "proc" in lower_parts
+            and "environ" in lower_parts
+        ):
+            return True
+
+        if (
+            "etc" in lower_parts
+            and name in {"passwd", "shadow"}
+        ):
+            return True
+
+        if (
+            "storage" in lower_parts
+            and "uploads" in lower_parts
+        ):
+            return True
+
+        return False
 
     def _guard(event: str, args: tuple) -> None:
         if event in _DENIED_AUDIT_EVENTS:
-            raise PermissionError(f"Sandbox blocked disallowed event: {event}")
-        if event == "open" and len(args) >= 2:
-            path_arg, mode_arg = args[0], args[1]
-            # Block writes outside the ephemeral sandbox temp dir.
-            if isinstance(mode_arg, str) and any(flag in mode_arg for flag in ("w", "a", "x", "+")):
-                if isinstance(path_arg, (str, bytes, os.PathLike)):
-                    resolved = os.path.realpath(os.fsdecode(path_arg))
-                    if not (resolved == "/dev/null" or resolved.startswith(tmp_resolved + os.sep)):
-                        raise PermissionError("Sandbox blocked write outside ephemeral directory.")
-            elif isinstance(path_arg, int):
-                return
-            elif isinstance(path_arg, (str, bytes, os.PathLike)):
-                resolved = os.path.realpath(os.fsdecode(path_arg))
-                # Permit reading the staged dataset file and temp files (pandas/openpyxl
-                # should not read arbitrary user/home/.env files).
-                if resolved == dataset_resolved or resolved.startswith(tmp_resolved + os.sep):
-                    return
-                if (
-                    resolved.endswith(".env")
-                    or "/.ssh/" in resolved
-                    or ("/proc/" in resolved and resolved.endswith("/environ"))
-                    or resolved.endswith(("/etc/passwd", "/etc/shadow"))
-                    or ("storage/uploads" in resolved and resolved != dataset_resolved)
-                ):
-                    raise PermissionError("Sandbox blocked access to sensitive file.")
+            raise PermissionError(
+                f"Sandbox blocked disallowed event: {event}"
+            )
+
+        if event != "open" or len(args) < 2:
+            return
+
+        path_arg, mode_arg = args[0], args[1]
+
+        # File descriptors are not filesystem paths.
+        if isinstance(path_arg, int):
+            return
+
+        if not isinstance(path_arg, (str, bytes, os.PathLike)):
+            return
+
+        raw_path = os.fsdecode(path_arg)
+        resolved = os.path.normcase(os.path.realpath(raw_path))
+
+        # Permit the staged dataset and files inside the ephemeral directory.
+        if resolved == dataset_resolved or _is_inside(
+            resolved,
+            tmp_resolved,
+        ):
+            return
+
+        is_write = (
+            isinstance(mode_arg, str)
+            and any(flag in mode_arg for flag in ("w", "a", "x", "+"))
+        )
+
+        if is_write:
+            raise PermissionError(
+                "Sandbox blocked write outside ephemeral directory."
+            )
+
+        if _is_sensitive_path(resolved):
+            raise PermissionError(
+                "Sandbox blocked access to sensitive file."
+            )
 
     sys.addaudithook(_guard)
 

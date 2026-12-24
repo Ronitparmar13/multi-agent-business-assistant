@@ -23,24 +23,31 @@ collection = client.get_collection(
 )
 
 
+
 def retrieve_documents(query: str, top_k: int = 5) -> list:
     if not query.strip():
         raise ValueError("Query cannot be empty.")
 
+    count = collection.count()
+    if count == 0:
+        return []
+
     results = collection.query(
         query_texts=[query],
-        n_results=min(top_k, collection.count()),
+        n_results=min(top_k, count),
         include=["documents", "metadatas", "distances"]
     )
 
     retrieved_documents = []
 
-    for document, metadata, distance in zip(
+    for chunk_id, document, metadata, distance in zip(
+        results["ids"][0],
         results["documents"][0],
         results["metadatas"][0],
         results["distances"][0]
     ):
         retrieved_documents.append({
+            "chunk_id": chunk_id,
             "content": document,
             "source": metadata["source"],
             "page": metadata["page"],
