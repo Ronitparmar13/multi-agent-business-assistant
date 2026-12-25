@@ -295,3 +295,120 @@ def test_bounded_single_repair_retry_recovers_once_and_caps_attempts() -> None:
     failed = plan_analytics_query("total revenue", parsed.profile, llm_fn=_always_bad)
     assert fail_calls == 2
     assert failed.ok is False and failed.error_code == "invalid_json"
+
+def test_planner_repairs_incorrect_filter_and_aggregation_keys() -> None:
+    parsed = ingest_dataset_bytes("sales.csv", _sales_csv())
+    calls = 0
+
+    def _malformed_then_correct(messages, *, model=None):
+        nonlocal calls
+        calls += 1
+
+        if calls == 1:
+            return AIMessage(
+                content=json.dumps(
+                    {
+                        "intent_status": "ready",
+                        "operation": "group_aggregate",
+                        "filters": [
+                            {
+                                "col": "region",
+                                "operator": "eq",
+                                "val": "North",
+                            }
+                        ],
+                        "group_by": ["region"],
+                        "aggregations": [
+                            {
+                                "op": "sum",
+                                "col": "revenue",
+                            }
+                        ],
+                    }
+                )
+            )
+
+        assert "<VALIDATION_ERRORS>" in messages[-1]["content"]
+
+        return AIMessage(
+            content=json.dumps(
+                {
+                    "intent_status": "ready",
+                    "operation": "group_aggregate",
+                    "filters": [
+                        {
+                            "column": "region",
+                            "op": "eq",
+                            "value": "North",
+                        }
+                    ],
+                    "group_by": ["region"],
+                    "aggregations": [
+                        {
+                            "func": "sum",
+                            "column": "revenue",
+                            "alias": "total_revenue",
+                        }
+                    ],
+                }
+            )
+        )
+
+    outcome = plan_analytics_query(
+        "Show total revenue for the North region.",
+        parsed.profile,
+        llm_fn=_malformed_then_correct,
+    )
+
+    assert calls == 2
+    assert outcome.ok is True
+    assert outcome.plan is not None
+    assert outcome.plan.filters[0].column == "region"
+    assert outcome.plan.filters[0].op == "eq"
+    assert outcome.plan.filters[0].value == "North"
+    assert outcome.plan.aggregations[0].func == "sum"
+
+def test_filtered_calculation_uses_aggregate_operation() -> None:
+    parsed = ingest_dataset_bytes("sales.csv", _sales_csv())
+
+    def _aggregate_response(messages, *, model=None):
+        return AIMessage(
+            content=json.dumps(
+                {
+                    "intent_status": "ready",
+                    "operation": "aggregate",
+                    "filters": [
+                        {
+                            "column": "region",
+                            "op": "eq",
+                            "value": "North",
+                        }
+                    ],
+                    "group_by": [],
+                    "aggregations": [
+                        {
+                            "func": "mean",
+                            "column": "revenue",
+                            "alias": "average_revenue",
+                        }
+                    ],
+                }
+            )
+        )
+
+    outcome = plan_analytics_query(
+        "Calculate the average revenue for the North region.",
+        parsed.profile,
+        llm_fn=_aggregate_response,
+    )
+
+    assert outcome.ok is True
+    assert outcome.plan is not None
+    assert outcome.plan.operation == "aggregate"
+    assert len(outcome.plan.filters) == 1
+    assert outcome.plan.filters[0].column == "region"
+    assert outcome.plan.filters[0].op == "eq"
+    assert outcome.plan.filters[0].value == "North"
+    assert len(outcome.plan.aggregations) == 1
+    assert outcome.plan.aggregations[0].func == "mean"
+    assert outcome.plan.aggregations[0].column == "revenue"
