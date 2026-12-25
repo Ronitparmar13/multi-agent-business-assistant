@@ -1,0 +1,23 @@
+# Direct dependencies for Python 3.12. Compile to requirements.lock with uv.
+fastapi==0.115.6
+uvicorn==0.34.0
+pydantic==2.10.4
+pydantic-settings==2.7.1
+sqlalchemy==2.0.36
+alembic==1.14.1
+python-dotenv==1.0.1
+openai>=1.59.6,<2
+langchain-core>=0.3.29,<0.4
+langgraph>=0.2.60,<0.3
+langchain-text-splitters>=0.3.5,<0.4
+chromadb>=0.5.23,<0.6
+sentence-transformers>=3.3.1,<4
+pymupdf>=1.25.3,<2
+langsmith>=0.2.11,<0.4
+pytest==8.3.4
+httpx==0.28.1
+PyJWT[crypto]>=2.10.0,<3
+psycopg[binary]>=3.2.0,<4
+pandas>=2.2.3,<3
+openpyxl>=3.1.5,<4
+python-multipart>=0.0.18,<1

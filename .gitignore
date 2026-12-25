@@ -1,0 +1,47 @@
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+venv/
+.venv/
+
+# ChromaDB local storage
+chroma_db/
+
+# Local SQLite and pytest
+*.db
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Byte-compiled / packaging
+*.egg-info/
+dist/
+build/
+
+# Frontend dependencies
+node_modules/
+
+# OS metadata
+.DS_Store
+
+# Local-only tool state (not shared project source)
+.freebuff/
+.kilo/
+
+# Local uploads (never commit user datasets)
+storage/uploads/*
+!storage/uploads/.gitkeep
+
+evaluation/results/*
+!evaluation/results/.gitkeep
+
+# Shared memory ChromaDB runtime data
+/storage/chroma/memory/

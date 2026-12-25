@@ -1,0 +1,5 @@
+# Single installation entry point for Python 3.12.
+# Pinned, fully resolved dependencies are in requirements.lock (compiled with uv).
+#   cd backend
+#   python3.12 -m pip install -r requirements.txt
+-r requirements.lock
