@@ -1,6 +1,7 @@
 
 import chromadb
 
+from functools import lru_cache
 from pathlib import Path
 from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunction
 
@@ -11,22 +12,27 @@ CHROMA_DIR = BASE_DIR / "chroma_db"
 COLLECTION_NAME = "novatech_support"
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
-embedding_function = SentenceTransformerEmbeddingFunction(
-    model_name=EMBEDDING_MODEL
-)
-
 client = chromadb.PersistentClient(path=str(CHROMA_DIR))
 
-collection = client.get_collection(
-    name=COLLECTION_NAME,
-    embedding_function=embedding_function
-)
 
+@lru_cache(maxsize=1)
+def get_support_collection():
+    """Load the existing Support collection only when retrieval is requested."""
+    embedding_function = SentenceTransformerEmbeddingFunction(
+        model_name=EMBEDDING_MODEL
+    )
+
+    return client.get_collection(
+        name=COLLECTION_NAME,
+        embedding_function=embedding_function
+    )
 
 
 def retrieve_documents(query: str, top_k: int = 5) -> list:
     if not query.strip():
         raise ValueError("Query cannot be empty.")
+
+    collection = get_support_collection()
 
     count = collection.count()
     if count == 0:
