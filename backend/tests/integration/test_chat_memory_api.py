@@ -49,6 +49,10 @@ def test_authenticated_chat_persists_history_and_extracts_memory(
             captured["memory_extraction"] = kwargs
             return [{"memory_id": "memory-test-001"}]
 
+        def process_pending_vector_events(self, session, **kwargs):
+            captured["vector_processing"] = kwargs
+            return {"processed": 0, "failed": 0}
+
     monkeypatch.setattr(
         chat_routes,
         "run_orchestrator",
@@ -81,6 +85,7 @@ def test_authenticated_chat_persists_history_and_extracts_memory(
 
     assert captured["actor"] is actor
     assert captured["db"] is db_session
+    assert captured["vector_processing"]["actor"] is actor
 
     conversations = db_session.scalars(
         select(Conversation)

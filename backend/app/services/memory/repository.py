@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import json
 import uuid
+import hashlib
+import re
 
+from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,6 +20,7 @@ from app.database.models import (
     Conversation,
     ConversationMessage,
     MemoryRecord,
+    MemoryVectorOutbox,
 )
 
 MAX_WORKSPACE_ID_LENGTH = 64
@@ -66,6 +70,92 @@ def _require_scope(
         ),
     )
 
+def build_memory_dedup_key(
+    workspace_id: str,
+    user_id: str,
+    memory_type: str,
+    content: str,
+) -> str:
+    """Build a deterministic fingerprint scoped to a user and workspace."""
+    ws, uid = _require_scope(workspace_id, user_id)
+
+    kind = _require_text(
+        memory_type,
+        field_name="memory_type",
+        max_length=MAX_MEMORY_TYPE_LENGTH,
+    )
+
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("content must not be blank")
+
+    normalized_content = re.sub(
+        r"\s+",
+        " ",
+        content.strip(),
+    ).casefold()
+
+    identity = json.dumps(
+        [ws, uid, kind, normalized_content],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+def find_active_duplicate(
+    session: Session,
+    *,
+    workspace_id: str,
+    user_id: str,
+    memory_type: str,
+    dedup_key: str,
+) -> MemoryRecord | None:
+    """Find an equivalent active memory within the owner's scope."""
+    ws, uid = _require_scope(workspace_id, user_id)
+
+    kind = _require_text(
+        memory_type,
+        field_name="memory_type",
+        max_length=MAX_MEMORY_TYPE_LENGTH,
+    )
+
+    # Fast path: look for the canonical fingerprint.
+    existing = session.scalar(
+        select(MemoryRecord).where(
+            MemoryRecord.workspace_id == ws,
+            MemoryRecord.user_id == uid,
+            MemoryRecord.memory_type == kind,
+            MemoryRecord.dedup_key == dedup_key,
+            MemoryRecord.is_active.is_(True),
+        )
+    )
+
+    if existing is not None:
+        return existing
+
+    # Compatibility path: recognize historical duplicates that received
+    # separate fingerprints during the migration.
+    candidates = session.scalars(
+        select(MemoryRecord).where(
+            MemoryRecord.workspace_id == ws,
+            MemoryRecord.user_id == uid,
+            MemoryRecord.memory_type == kind,
+            MemoryRecord.is_active.is_(True),
+        )
+    ).all()
+
+    for candidate in candidates:
+        candidate_key = build_memory_dedup_key(
+            candidate.workspace_id,
+            candidate.user_id,
+            candidate.memory_type,
+            candidate.content,
+        )
+
+        if candidate_key == dedup_key:
+            return candidate
+
+    return None
 
 def _validate_source_links(
     session: Session,
@@ -283,6 +373,7 @@ def create_memory(
     source_conversation_id: str | None = None,
     source_message_id: str | None = None,
     memory_id: str | None = None,
+    dedup_key: str | None = None,
 ) -> MemoryRecord:
     """Create a memory record. The caller commits the transaction."""
     ws, uid = _require_scope(workspace_id, user_id)
@@ -292,6 +383,7 @@ def create_memory(
         field_name="source_agent",
         max_length=MAX_SOURCE_AGENT_LENGTH,
     )
+
     kind = _require_text(
         memory_type,
         field_name="memory_type",
@@ -309,6 +401,19 @@ def create_memory(
     if not 0.0 <= confidence <= 1.0:
         raise ValueError("confidence must be between 0 and 1")
 
+    # Validate the optional deduplication fingerprint.
+    if dedup_key is not None:
+        dedup_key = _require_text(
+            dedup_key,
+            field_name="dedup_key",
+            max_length=64,
+        )
+
+        if len(dedup_key) != 64:
+            raise ValueError(
+                "dedup_key must contain exactly 64 characters"
+            )
+
     _validate_source_links(
         session,
         workspace_id=ws,
@@ -318,6 +423,7 @@ def create_memory(
     )
 
     record_id = memory_id or str(uuid.uuid4())
+
     record_id = _require_text(
         record_id,
         field_name="memory_id",
@@ -331,6 +437,7 @@ def create_memory(
         source_agent=agent,
         memory_type=kind,
         content=content.strip(),
+        dedup_key=dedup_key,
         confidence=float(confidence),
         source_conversation_id=source_conversation_id,
         source_message_id=source_message_id,
@@ -342,7 +449,6 @@ def create_memory(
     session.flush()
 
     return record
-
 
 def get_memory(
     session: Session,
@@ -427,6 +533,7 @@ def deactivate_memory(
     memory_id: str,
 ) -> MemoryRecord | None:
     """Deactivate a memory within its owner scope. The caller commits."""
+
     record = get_memory(
         session,
         workspace_id=workspace_id,
@@ -442,6 +549,171 @@ def deactivate_memory(
         return record
 
     record.is_active = False
+
+    # Release the unique fingerprint so the memory can be saved again.
+    record.dedup_key = None
+
     session.flush()
 
     return record
+
+def create_vector_outbox_event(
+    session: Session,
+    *,
+    workspace_id: str,
+    user_id: str,
+    memory_id: str,
+    operation: str,
+) -> MemoryVectorOutbox:
+    """Create a pending vector synchronization event."""
+
+    ws, uid = _require_scope(workspace_id, user_id)
+
+    memory_id = _require_text(
+        memory_id,
+        field_name="memory_id",
+        max_length=36,
+    )
+
+    memory_record = session.scalar(
+        select(MemoryRecord).where(
+            MemoryRecord.id == memory_id,
+            MemoryRecord.workspace_id == ws,
+            MemoryRecord.user_id == uid,
+        )
+    )
+
+    if memory_record is None:
+        raise ValueError(
+            "Memory record does not belong to this user and workspace"
+        )
+
+    if operation not in {"upsert", "delete"}:
+        raise ValueError("operation must be 'upsert' or 'delete'")
+
+    event = MemoryVectorOutbox(
+        memory_id=memory_id,
+        workspace_id=ws,
+        user_id=uid,
+        operation=operation,
+        status="pending",
+        attempt_count=0,
+    )
+
+    session.add(event)
+    session.flush()
+
+    return event
+
+
+def list_pending_vector_outbox(
+    session: Session,
+    *,
+    workspace_id: str,
+    user_id: str,
+    limit: int = 50,
+) -> list[MemoryVectorOutbox]:
+    """Return pending events belonging to one authenticated owner."""
+
+    ws, uid = _require_scope(workspace_id, user_id)
+
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise ValueError("limit must be an integer")
+
+    if limit < 1 or limit > 500:
+        raise ValueError("limit must be between 1 and 500")
+
+    stmt = (
+        select(MemoryVectorOutbox)
+        .where(
+            MemoryVectorOutbox.workspace_id == ws,
+            MemoryVectorOutbox.user_id == uid,
+            MemoryVectorOutbox.status == "pending",
+        )
+        .order_by(
+            MemoryVectorOutbox.created_at.asc(),
+            MemoryVectorOutbox.id.asc(),
+        )
+        .limit(limit)
+    )
+
+    return list(session.scalars(stmt).all())
+
+def mark_vector_outbox_processed(
+    session: Session,
+    *,
+    event_id: str,
+    workspace_id: str,
+    user_id: str,
+) -> bool:
+    """Mark an event as successfully synchronized."""
+
+    event_id = _require_text(
+        event_id,
+        field_name="event_id",
+        max_length=36,
+    )
+
+    ws, uid = _require_scope(workspace_id, user_id)
+
+    event = session.scalar(
+        select(MemoryVectorOutbox).where(
+            MemoryVectorOutbox.id == event_id,
+            MemoryVectorOutbox.workspace_id == ws,
+            MemoryVectorOutbox.user_id == uid,
+        )
+    )
+
+    if event is None:
+        return False
+
+    if event.status == "processed":
+        return True
+
+    event.status = "processed"
+    event.processed_at = datetime.now(timezone.utc)
+    event.last_error = None
+
+    session.flush()
+
+    return True
+
+
+def record_vector_outbox_failure(
+    session: Session,
+    *,
+    event_id: str,
+    workspace_id: str,
+    user_id: str,
+    error: Exception,
+) -> bool:
+    """Record a failed attempt while keeping the event pending."""
+
+    event_id = _require_text(
+        event_id,
+        field_name="event_id",
+        max_length=36,
+    )
+
+    ws, uid = _require_scope(workspace_id, user_id)
+
+    event = session.scalar(
+        select(MemoryVectorOutbox).where(
+            MemoryVectorOutbox.id == event_id,
+            MemoryVectorOutbox.workspace_id == ws,
+            MemoryVectorOutbox.user_id == uid,
+        )
+    )
+
+    if event is None or event.status != "pending":
+        return False
+
+    event.attempt_count += 1
+
+    # Store the exception type, not its potentially sensitive message.
+    event.last_error = type(error).__name__[:255]
+    event.status = "pending"
+
+    session.flush()
+
+    return True

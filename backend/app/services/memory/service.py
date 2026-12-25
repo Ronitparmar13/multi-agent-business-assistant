@@ -7,6 +7,7 @@ import logging
 import uuid
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.agents.sales_agent.auth import (
@@ -16,15 +17,19 @@ from app.agents.sales_agent.auth import (
     authorize_actor,
 )
 from app.core.config import get_settings
-from app.services.memory.chroma_store import (
-    get_memory_chroma_store,
-)
+from app.services.memory.chroma_store import get_memory_chroma_store
 from app.services.memory.extractor import extract_memories
 from app.services.memory.repository import (
+    build_memory_dedup_key,
     create_memory,
+    create_vector_outbox_event,
+    deactivate_memory,
+    find_active_duplicate,
     get_memory,
     list_memories,
-    deactivate_memory,
+    list_pending_vector_outbox,
+    mark_vector_outbox_processed,
+    record_vector_outbox_failure,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,6 +60,16 @@ class MemoryService:
             action="memory.write",
         )
         return workspace_id, actor.actor_id.strip()
+
+    @staticmethod
+    def _memory_result(record: Any) -> dict[str, Any]:
+        """Return the established memory response structure."""
+        return {
+            "memory_id": record.id,
+            "memory_type": record.memory_type,
+            "content": record.content,
+            "confidence": record.confidence,
+        }
 
     def retrieve_memories(
         self,
@@ -89,7 +104,8 @@ class MemoryService:
                 memory_id=result["memory_id"],
             )
 
-            # SQL is the source of truth. Ignore missing or inactive records.
+            # SQL is the source of truth.
+            # Ignore missing or inactive records.
             if record is None:
                 continue
 
@@ -106,7 +122,6 @@ class MemoryService:
 
         return memories
 
-
     def save_memory(
         self,
         session: Session,
@@ -119,9 +134,10 @@ class MemoryService:
         source_conversation_id: str | None = None,
         source_message_id: str | None = None,
     ) -> dict[str, Any]:
-        """Persist one authorized memory in SQL and ChromaDB.
+        """Save a memory and its pending vector event in one SQL transaction.
 
-        The caller owns the SQL transaction and must commit or roll back.
+        The caller owns the transaction and must commit or roll back.
+        ChromaDB is deliberately not modified in this method.
         """
         settings = get_settings()
 
@@ -130,46 +146,70 @@ class MemoryService:
 
         workspace_id, user_id = self._authorize_write(actor)
 
-        memory_id = str(uuid.uuid4())
-
-        record = create_memory(
-            session,
-            memory_id=memory_id,
-            workspace_id=workspace_id,
-            user_id=user_id,
-            source_agent=source_agent,
-            memory_type=memory_type,
-            content=content,
-            confidence=confidence,
-            source_conversation_id=source_conversation_id,
-            source_message_id=source_message_id,
+        dedup_key = build_memory_dedup_key(
+            workspace_id,
+            user_id,
+            memory_type,
+            content,
         )
 
+        # Avoid creating a second active record for equivalent content.
+        existing = find_active_duplicate(
+            session,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            memory_type=memory_type,
+            dedup_key=dedup_key,
+        )
+
+        if existing is not None:
+            return self._memory_result(existing)
+
+        memory_id = str(uuid.uuid4())
+
         try:
-            self._chroma_store.add_memory(
-                memory_id=memory_id,
-                content=record.content,
+            # The memory and its outbox event must succeed or fail together.
+            # The nested transaction also protects the caller's outer
+            # transaction when a concurrent insert violates the unique key.
+            with session.begin_nested():
+                record = create_memory(
+                    session,
+                    memory_id=memory_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    source_agent=source_agent,
+                    memory_type=memory_type,
+                    content=content,
+                    confidence=confidence,
+                    source_conversation_id=source_conversation_id,
+                    source_message_id=source_message_id,
+                    dedup_key=dedup_key,
+                )
+
+                create_vector_outbox_event(
+                    session,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    memory_id=record.id,
+                    operation="upsert",
+                )
+
+        except IntegrityError:
+            # A concurrent request may have inserted the same memory.
+            existing = find_active_duplicate(
+                session,
                 workspace_id=workspace_id,
                 user_id=user_id,
-                source_agent=record.source_agent,
-                memory_type=record.memory_type,
-                confidence=record.confidence,
+                memory_type=memory_type,
+                dedup_key=dedup_key,
             )
-        except Exception:
-            # Remove the pending SQL record if vector insertion fails.
-            session.delete(record)
-            session.flush()
-            logger.exception(
-                "ChromaDB insertion failed; removed pending SQL memory record."
-            )
+
+            if existing is not None:
+                return self._memory_result(existing)
+
             raise
 
-        return {
-            "memory_id": record.id,
-            "memory_type": record.memory_type,
-            "content": record.content,
-            "confidence": record.confidence,
-        }
+        return self._memory_result(record)
 
     def extract_and_save(
         self,
@@ -213,12 +253,148 @@ class MemoryService:
 
             except Exception:
                 logger.exception(
-                    "Could not persist one extracted memory."
+                    "Could not persist one extracted memory. "
                     "Continuing with the remaining memories."
                 )
-                continue
 
         return saved
+
+    def process_pending_vector_events(
+        self,
+        session: Session,
+        *,
+        actor: ActorContext,
+        limit: int = 50,
+    ) -> dict[str, int]:
+        """Synchronize this owner's pending SQL outbox events with ChromaDB.
+
+        Call this only after the transaction creating or deactivating memories
+        has committed. ChromaDB operations are idempotent, so an event can
+        safely be retried if SQL fails after a vector operation.
+        """
+        settings = get_settings()
+
+        if not settings.memory_enabled:
+            return {"processed": 0, "failed": 0}
+
+        workspace_id, user_id = self._authorize_write(actor)
+
+        events = list_pending_vector_outbox(
+            session,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            limit=limit,
+        )
+
+        # Copy the identifiers before committing individual events.
+        event_data = [
+            (event.id, event.memory_id, event.operation)
+            for event in events
+        ]
+
+        processed_count = 0
+        failed_count = 0
+
+        for event_id, memory_id, operation in event_data:
+            try:
+                if operation == "upsert":
+                    record = get_memory(
+                        session,
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        memory_id=memory_id,
+                        active_only=True,
+                    )
+
+                    if record is not None:
+                        self._chroma_store.add_memory(
+                            memory_id=record.chroma_id,
+                            content=record.content,
+                            workspace_id=record.workspace_id,
+                            user_id=record.user_id,
+                            source_agent=record.source_agent,
+                            memory_type=record.memory_type,
+                            confidence=record.confidence,
+                        )
+
+                        # Recheck SQL after the vector write. Another request may have
+                        # deactivated this memory while the ChromaDB upsert was running.
+                        latest_record = get_memory(
+                            session,
+                            workspace_id=workspace_id,
+                            user_id=user_id,
+                            memory_id=memory_id,
+                            active_only=True,
+                        )
+
+                        if latest_record is None:
+                            self._chroma_store.delete_memory(memory_id)
+                    else:
+                        # The memory may have been deactivated before
+                        # its original upsert event was processed.
+                        self._chroma_store.delete_memory(memory_id)
+
+                elif operation == "delete":
+                    self._chroma_store.delete_memory(memory_id)
+
+                else:
+                    raise ValueError("Unsupported vector outbox operation.")
+
+                marked = mark_vector_outbox_processed(
+                    session,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    event_id=event_id,
+                )
+
+                if not marked:
+                    raise RuntimeError(
+                        "Vector outbox event could not be marked processed."
+                    )
+
+                # Commit the processed status separately.
+                session.commit()
+                processed_count += 1
+
+            except Exception as error:
+                # Preserve the committed memory and leave its outbox event
+                # pending for a later retry.
+                session.rollback()
+
+                try:
+                    recorded = record_vector_outbox_failure(
+                        session,
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        event_id=event_id,
+                        error=error,
+                    )
+
+                    if recorded:
+                        session.commit()
+                    else:
+                        session.rollback()
+
+                except Exception:
+                    session.rollback()
+                    logger.exception(
+                        "Could not record vector outbox failure for event %s.",
+                        event_id,
+                    )
+
+                failed_count += 1
+
+                logger.warning(
+                    "Vector synchronization failed for event %s (%s). "
+                    "The event will remain available for retry.",
+                    event_id,
+                    type(error).__name__,
+                )
+
+        return {
+            "processed": processed_count,
+            "failed": failed_count,
+        }
 
     def list_user_memories(
         self,
@@ -252,7 +428,6 @@ class MemoryService:
             for record in records
         ]
 
-
     def delete_memory(
         self,
         session: Session,
@@ -260,22 +435,44 @@ class MemoryService:
         actor: ActorContext,
         memory_id: str,
     ) -> bool:
-        """Deactivate a memory in SQL.
+        """Deactivate a memory and enqueue its vector deletion.
 
-        SQL is the source of truth. The vector is retained temporarily
-        because the caller owns the SQL transaction. Retrieval ignores
-        inactive records, and vector cleanup can happen after commit.
+        The SQL deactivation and delete event are part of the caller's
+        transaction. ChromaDB is changed only after that transaction commits.
         """
         workspace_id, user_id = self._authorize_write(actor)
 
-        record = deactivate_memory(
-            session,
-            workspace_id=workspace_id,
-            user_id=user_id,
-            memory_id=memory_id,
-        )
+        with session.begin_nested():
+            active_record = get_memory(
+                session,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                memory_id=memory_id,
+                active_only=True,
+            )
 
-        return record is not None
+            if active_record is None:
+                return False
+
+            record = deactivate_memory(
+                session,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                memory_id=memory_id,
+            )
+
+            if record is None:
+                return False
+
+            create_vector_outbox_event(
+                session,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                memory_id=record.id,
+                operation="delete",
+            )
+
+        return True
 
 
 def get_memory_service() -> MemoryService:

@@ -105,6 +105,10 @@ def test_memory_extraction_uses_only_user_message(
             captured.update(kwargs)
             return [{"memory_id": "memory-001"}]
 
+        def process_pending_vector_events(self, session, **kwargs):
+            captured["vector_processing"] = kwargs
+            return {"processed": 0, "failed": 0}
+
     monkeypatch.setattr(
         "app.api.routes.chat.get_memory_service",
         lambda: FakeMemoryService(),
@@ -132,6 +136,9 @@ def test_memory_extraction_uses_only_user_message(
     assert captured["source_agent"] == "support"
     assert captured["source_conversation_id"] == conversation.id
     assert captured["source_message_id"] == user_message.id
+
+    # Verify pending vector events are processed for the authenticated actor.
+    assert captured["vector_processing"]["actor"] == actor
 
 
 def test_viewer_does_not_trigger_memory_extraction(
@@ -187,6 +194,9 @@ def test_memory_extraction_failure_does_not_raise(
     class FailingMemoryService:
         def extract_and_save(self, session, **kwargs):
             raise RuntimeError("Simulated extraction failure.")
+
+        def process_pending_vector_events(self, session, **kwargs):
+            return {"processed": 0, "failed": 0}
 
     monkeypatch.setattr(
         "app.api.routes.chat.get_memory_service",

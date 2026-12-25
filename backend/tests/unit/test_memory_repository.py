@@ -8,14 +8,21 @@ from app.database.models import (
     Conversation,
     ConversationMessage,
     MemoryRecord,
+    MemoryVectorOutbox,
 )
 from app.services.memory.repository import (
+    build_memory_dedup_key,
     create_memory,
+    create_vector_outbox_event,
     deactivate_memory,
+    find_active_duplicate,
     get_memory,
     list_memories,
     get_or_create_conversation,
     create_conversation_message,
+    list_pending_vector_outbox,
+    mark_vector_outbox_processed,
+    record_vector_outbox_failure,
 )
 
 
@@ -386,3 +393,285 @@ def test_conversation_message_rejects_wrong_owner_and_invalid_role(db_session):
             role="system",
             content="Invalid role",
         )
+def test_memory_dedup_key_normalizes_content_and_scopes_owner():
+    first_key = build_memory_dedup_key(
+        "ws-a",
+        "user-a",
+        "preference",
+        "Customer prefers EMAIL communication.",
+    )
+
+    normalized_key = build_memory_dedup_key(
+        "ws-a",
+        "user-a",
+        "preference",
+        "  customer   prefers email COMMUNICATION.  ",
+    )
+
+    other_user_key = build_memory_dedup_key(
+        "ws-a",
+        "user-b",
+        "preference",
+        "Customer prefers EMAIL communication.",
+    )
+
+    assert first_key == normalized_key
+    assert len(first_key) == 64
+    assert first_key != other_user_key
+
+
+def test_find_active_duplicate_detects_legacy_duplicate(db_session):
+    canonical_key = build_memory_dedup_key(
+        "ws-a",
+        "user-a",
+        "preference",
+        "Customer prefers email.",
+    )
+
+    first = create_memory(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        source_agent="support",
+        memory_type="preference",
+        content="Customer prefers email.",
+        dedup_key=canonical_key,
+    )
+
+    # Simulate a historical duplicate with a different fingerprint.
+    second = create_memory(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        source_agent="support",
+        memory_type="preference",
+        content="Customer prefers email.",
+        dedup_key="a" * 64,
+    )
+
+    duplicate = find_active_duplicate(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        memory_type="preference",
+        dedup_key=canonical_key,
+    )
+
+    assert duplicate is not None
+    assert duplicate.id == first.id
+    assert duplicate.id != second.id
+
+    # After deactivating the canonical record, the legacy
+    # duplicate must still be detectable.
+    deactivate_memory(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        memory_id=first.id,
+    )
+
+    remaining_duplicate = find_active_duplicate(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        memory_type="preference",
+        dedup_key=canonical_key,
+    )
+
+    assert remaining_duplicate is not None
+    assert remaining_duplicate.id == second.id
+
+
+def test_create_vector_outbox_event(db_session):
+    memory = create_memory(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        source_agent="support",
+        memory_type="preference",
+        content="Customer prefers email.",
+        memory_id="memory-test-001",
+    )
+
+    event = create_vector_outbox_event(
+        db_session,
+        memory_id=memory.id,
+        operation="upsert",
+        workspace_id="ws-a",
+        user_id="user-a",
+    )
+
+    assert event.memory_id == memory.id
+    assert event.workspace_id == "ws-a"
+    assert event.user_id == "user-a"
+    assert event.operation == "upsert"
+    assert event.status == "pending"
+    assert event.attempt_count == 0
+
+    db_session.commit()
+
+    stored = db_session.get(MemoryVectorOutbox, event.id)
+
+    assert stored is not None
+    assert stored.status == "pending"
+
+def test_list_pending_vector_outbox(db_session):
+    first_memory = create_memory(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        source_agent="support",
+        memory_type="preference",
+        content="Customer prefers email.",
+        memory_id="memory-test-001",
+    )
+
+    second_memory = create_memory(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        source_agent="support",
+        memory_type="preference",
+        content="Customer prefers phone.",
+        memory_id="memory-test-002",
+    )
+
+    other_user_memory = create_memory(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-b",
+        source_agent="support",
+        memory_type="preference",
+        content="Customer prefers SMS.",
+        memory_id="memory-test-003",
+    )
+
+    first = create_vector_outbox_event(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        memory_id=first_memory.id,
+        operation="upsert",
+    )
+
+    second = create_vector_outbox_event(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        memory_id=second_memory.id,
+        operation="delete",
+    )
+
+    create_vector_outbox_event(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-b",
+        memory_id=other_user_memory.id,
+        operation="upsert",
+    )
+
+    db_session.commit()
+
+    pending = list_pending_vector_outbox(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        limit=10,
+    )
+
+    pending_ids = {event.id for event in pending}
+
+    assert first.id in pending_ids
+    assert second.id in pending_ids
+    assert len(pending) == 2
+
+
+def test_outbox_processing_and_failure_tracking(db_session):
+    memory = create_memory(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        source_agent="support",
+        memory_type="preference",
+        content="Customer prefers email.",
+        memory_id="memory-test-003",
+    )
+
+    event = create_vector_outbox_event(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        memory_id=memory.id,
+        operation="upsert",
+    )
+
+    db_session.commit()
+
+    # First attempt fails.
+    result = record_vector_outbox_failure(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        event_id=event.id,
+        error=RuntimeError("ChromaDB unavailable"),
+    )
+
+    assert result is True
+
+    db_session.commit()
+    db_session.refresh(event)
+
+    assert event.status == "pending"
+    assert event.attempt_count == 1
+    assert event.last_error == "RuntimeError"
+
+    # Another user must not be able to update this event.
+    unauthorized_result = mark_vector_outbox_processed(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-b",
+        event_id=event.id,
+    )
+
+    assert unauthorized_result is False
+
+    # Correct owner retries successfully.
+    result = mark_vector_outbox_processed(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        event_id=event.id,
+    )
+
+    assert result is True
+
+    db_session.commit()
+    db_session.refresh(event)
+
+    assert event.status == "processed"
+    assert event.processed_at is not None
+    assert event.last_error is None
+
+def test_outbox_rejects_memory_owned_by_another_user(db_session):
+    memory = create_memory(
+        db_session,
+        workspace_id="ws-a",
+        user_id="user-a",
+        source_agent="support",
+        memory_type="preference",
+        content="Customer prefers email.",
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="does not belong to this user and workspace",
+    ):
+        create_vector_outbox_event(
+            db_session,
+            workspace_id="ws-a",
+            user_id="user-b",
+            memory_id=memory.id,
+            operation="upsert",
+        )
+
+    assert db_session.query(MemoryVectorOutbox).count() == 0

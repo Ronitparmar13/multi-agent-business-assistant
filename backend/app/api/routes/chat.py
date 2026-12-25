@@ -102,9 +102,9 @@ def _extract_user_memories(
     conversation: Any,
     user_message: Any,
 ) -> None:
-    """Extract durable memories from the user's message only."""
+    """Extract durable memories and retry pending vector synchronization."""
 
-    if not settings.memory_enabled or not settings.memory_extraction_enabled:
+    if not settings.memory_enabled:
         return
 
     actor_roles = {
@@ -115,33 +115,64 @@ def _extract_user_memories(
 
     if not actor_roles.intersection(LEAD_WRITE_ALLOWED_ROLES):
         logger.info(
-            "Skipping memory extraction for actor without memory-write permission."
+            "Skipping memory operations for actor without memory-write permission."
         )
         return
 
     try:
-        saved_memories = get_memory_service().extract_and_save(
+        memory_service = get_memory_service()
+    except Exception:
+        logger.exception("Could not initialize the shared memory service.")
+        return
+
+    # Memory extraction is optional. Pending vector synchronization
+    # must still run when extraction is disabled.
+    if settings.memory_extraction_enabled:
+        try:
+            saved_memories = memory_service.extract_and_save(
+                db,
+                actor=actor,
+                source_agent=str(result.selected_agent),
+                conversation_text=f"User: {agent_request.query}",
+                source_conversation_id=conversation.id,
+                source_message_id=user_message.id,
+            )
+
+            if saved_memories:
+                db.commit()
+                logger.info(
+                    "Saved %d durable memories for the authenticated actor.",
+                    len(saved_memories),
+                )
+            else:
+                db.rollback()
+
+        except Exception:
+            db.rollback()
+            logger.exception(
+                "Memory extraction or persistence failed. "
+                "The chat response and conversation history are preserved."
+            )
+
+    # Process pending events after the memory transaction has committed
+    # or rolled back. This also retries events from previous requests.
+    try:
+        sync_result = memory_service.process_pending_vector_events(
             db,
             actor=actor,
-            source_agent=str(result.selected_agent),
-            conversation_text=f"User: {agent_request.query}",
-            source_conversation_id=conversation.id,
-            source_message_id=user_message.id,
         )
 
-        if saved_memories:
-            db.commit()
+        if sync_result["processed"] or sync_result["failed"]:
             logger.info(
-                "Saved %d durable memories for the authenticated actor.",
-                len(saved_memories),
+                "Memory vector synchronization: %d processed, %d failed.",
+                sync_result["processed"],
+                sync_result["failed"],
             )
-        else:
-            db.rollback()
 
     except Exception:
         db.rollback()
         logger.exception(
-            "Memory extraction or persistence failed. "
+            "Could not process pending memory vector events. "
             "The chat response and conversation history are preserved."
         )
 

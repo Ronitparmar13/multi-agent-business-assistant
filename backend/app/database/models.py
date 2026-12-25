@@ -548,11 +548,18 @@ class ConversationMessage(Base):
 class MemoryRecord(Base):
     """Long-term semantic memory shared by authorized agents."""
 
+
     __tablename__ = "memory_records"
     __table_args__ = (
         CheckConstraint(
             "confidence >= 0.0 AND confidence <= 1.0",
             name="ck_memory_records_confidence_valid",
+        ),
+        UniqueConstraint(
+            "workspace_id",
+            "user_id",
+            "dedup_key",
+            name="uq_memory_records_owner_dedup_key",
         ),
         Index(
             "ix_memory_records_workspace_user_active",
@@ -578,6 +585,11 @@ class MemoryRecord(Base):
     source_agent: Mapped[str] = mapped_column(String(32), nullable=False)
     memory_type: Mapped[str] = mapped_column(String(64), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+
+    dedup_key: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
 
     source_conversation_id: Mapped[str | None] = mapped_column(
         String(36),
@@ -619,4 +631,103 @@ class MemoryRecord(Base):
         default=_utcnow,
         onupdate=_utcnow,
         server_default=func.now(),
+    )
+
+
+class MemoryVectorOutbox(Base):
+    """Durable queue for synchronizing SQL memories with ChromaDB."""
+
+    __tablename__ = "memory_vector_outbox"
+
+    __table_args__ = (
+        CheckConstraint(
+            "operation IN ('upsert', 'delete')",
+            name="ck_memory_vector_outbox_operation_valid",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'processed')",
+            name="ck_memory_vector_outbox_status_valid",
+        ),
+        CheckConstraint(
+            "attempt_count >= 0",
+            name="ck_memory_vector_outbox_attempts_valid",
+        ),
+        Index(
+            "ix_memory_vector_outbox_owner_status_created",
+            "workspace_id",
+            "user_id",
+            "status",
+            "created_at",
+        ),
+        Index(
+            "ix_memory_vector_outbox_memory_id",
+            "memory_id",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid.uuid4()),
+    )
+
+    # Intentionally no foreign key: a delete event must survive
+    # even if its corresponding memory row is physically removed.
+    memory_id: Mapped[str] = mapped_column(
+        String(36),
+        nullable=False,
+    )
+
+    workspace_id: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        String(128),
+        nullable=False,
+    )
+
+    operation: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+    )
+
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="pending",
+        server_default="pending",
+    )
+
+    attempt_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+
+    last_error: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=func.now(),
+    )
+
+    processed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
