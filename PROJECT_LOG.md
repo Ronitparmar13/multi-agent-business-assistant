@@ -174,3 +174,51 @@
 ### Remaining Risks
 - Because local filesystem writes and SQL transactions do not share a two-phase commit protocol, an `"unknown"` upload commit failure or a failed post-delete file unlink requires periodic operator reconciliation using the logged/audited `storage_key` and `dataset_id` (an automated background orphan-reaper job is not yet built).
 - `verify_upload_commit_state` opens a short-lived fresh session on the same engine; under complete database outage it conservatively returns `"unknown"` and preserves the file rather than risking data loss.
+
+---
+
+## Router Agent Hardening Audit (`feature/router-hardening`, 2026-12-28)
+
+### Objective
+Independently audit, fix, and thoroughly test Nayana's merged Router Agent integration (PR #5 / `84389d2`) without rewriting the architecture or altering shared contracts (`AgentRequest`, `AgentResult`, `RoutingDecision`, `AgentState`).
+
+### Confirmed Root Causes & Fixes
+1. **Unenforced `decision.handoff_required` (`backend/app/orchestrator/dispatch.py`):**
+   - Previously, `dispatch_agent()` only returned a handoff when `selected_agent == "unknown"`. Known specialists (`support`, `sales`, `analytics`) still executed even when `handoff_required=True`.
+   - Fixed by enforcing `if decision.handoff_required:` before calling any specialist, preserving `selected_agent`, `handoff_to="main_router"`, `handoff_reason`, `confidence=0.0`, and `metadata["routing"]`. Also added explicit `_ALLOWED_AGENTS` allowlist check and `actor.actor_id == request.user_id` check for Analytics.
+2. **Inconsistent mixed-intent / prompt-injection handling (`backend/app/orchestrator/prompts/router.py`, `backend/app/orchestrator/router.py`):**
+   - Bumped `ROUTER_PROMPT_VERSION` from `1.0.0` to `1.1.0`. Added explicit mixed-intent & prompt-injection rules treating override/secret-disclosure text as untrusted data rather than a second specialist intent, plus compact examples with clean diagnostic reasons.
+   - Wrapped trusted context (`dataset_available`) in `<TRUSTED_ROUTING_CONTEXT>` and sanitized untrusted query text by stripping delimiter tags before wrapping in `<USER_MESSAGE>`.
+3. **Strict JSON/type validation & async safety (`backend/app/orchestrator/router.py`):**
+   - Rejects prose outside a single JSON object (permits one clean fenced ```` ```json ```` block), rejects `NaN`/`Infinity`/`-Infinity`, rejects boolean/string/null `confidence` and non-boolean `handoff_required`, strips control chars and clamps `reason` to 240 chars, wraps synchronous `generate_response()` in `asyncio.to_thread()`, and logs only `error_type` and `prompt_version` (never raw queries or tracebacks).
+4. **Confidence propagation contract (`backend/app/orchestrator/dispatch.py`):**
+   - Root cause of `confidence: 0.0` on live Support/Sales responses: `dispatch_agent()` dropped `decision.confidence`, while `support_agent/adapter.py` and `sales_agent/agent.py` hardcode `confidence=0.0` (only Analytics returns `execution.confidence`).
+   - Contract established without inventing scores or overwriting specialist confidence: `AgentResult.confidence` carries the specialist's own reported confidence (`0.0` when unreported or on handoff), and `AgentResult.metadata["routing"]` preserves the original `RoutingDecision` (including `confidence`).
+5. **Flushed Analytics query history not committed via unified Chat API (`backend/app/api/routes/chat.py`):**
+   - `create_query_record()` calls `session.flush()` without `commit()`, clearing `session.new`/`dirty`/`deleted`. `send_chat_message()` now commits when `db.new or db.dirty or db.deleted or (result.selected_agent == AgentName.ANALYTICS and db.in_transaction())`, rolls back safely on error, and logs only `error_type` + `request_id` on HTTP `503`.
+
+### Files Modified / Added
+- `backend/app/orchestrator/prompts/router.py`
+- `backend/app/orchestrator/router.py`
+- `backend/app/orchestrator/dispatch.py`
+- `backend/app/api/routes/chat.py`
+- `backend/tests/unit/test_router.py`
+- `backend/tests/unit/test_dispatch.py`
+- `backend/tests/unit/test_orchestrator.py`
+- `backend/tests/integration/test_chat_api_e2e.py` (new)
+- `docs/architecture/router_agent.md` (new)
+- `PROJECT_ARCHITECTURE.md`, `PROJECT_LOG.md`
+
+### Verification Results
+- Targeted Router/Dispatch/Orchestrator/Chat E2E tests: **64 passed, 0 failed, 1 warning**.
+- Full backend suite (`compileall` + `pytest`): **903 passed, 2 failed in sandbox** (both loopback SMTP `PermissionError` tests inside standard sandbox); re-running those 2 SMTP tests outside the sandbox passed (**2 passed**), confirming **905/905 backend tests passing**.
+- `alembic current` (PostgreSQL): `20251221_0005 (head)`.
+- Frontend: `npm run lint`, `npm run typecheck`, `npm test` (**4 files, 15 tests passed**), and `npm run build` all passed.
+- Live API checks (`http://127.0.0.1:8000`): `/health/live` = `200`, `/health/ready` = `200`, `/docs` = `200`, unauthenticated `POST /api/v1/chat/messages` = `401`.
+- Live NVIDIA classification probe (11/11 passed) and live `run_orchestrator()` specialist probe (6/6 passed: Support RAG returned 5 citations and 7-day policy answer; Sales extracted lead fields with 70/100 completeness; Analytics without dataset handed off cleanly; pure injection handed off with empty answer; mixed injection+Support and injection+Sales routed to their legitimate specialists with clean diagnostic reasons).
+
+### Remaining Limitations
+- Support adapter and Sales agent still return specialist `confidence=0.0`; callers read router confidence from `metadata["routing"]["confidence"]`.
+- `POST /api/v1/chat/messages` does not yet have a dedicated `rate_limit_chat_per_window` configuration key.
+- Cold Support RAG load hit HuggingFace HEAD timeouts before falling back to cache (~2m42s) and emitted ChromaDB telemetry signature warnings.
+- Conversation memory and persistent human-handoff queue UI remain separate pending milestones.

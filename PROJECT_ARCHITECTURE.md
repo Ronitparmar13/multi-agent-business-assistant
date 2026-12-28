@@ -269,3 +269,16 @@ The sections above reflect the original Milestone 0 snapshot. Since then, Sales 
 - **Frontend (`frontend/src/`):** authenticated React/Vite/TypeScript shell switching between **Sales Agent** (`features/leads/`) and **Analytics Agent** (`features/analytics/`), sharing memory-only Bearer JWT auth.
 - **Detailed docs:** see [docs/architecture/analytics_agent.md](docs/architecture/analytics_agent.md) and [backend/app/agents/analytics_agent/README.md](backend/app/agents/analytics_agent/README.md).
 - **Still Planned (overall platform):** unified main Router (`route_request`), Support RAG wrapper on `AgentRequest`/`AgentResult`, conversation memory subsystem, streaming chat UI, and human-handoff queue UI.
+
+---
+
+## 12. Addendum — Main Router & Unified Chat API (`feature/router-hardening`)
+
+The main Router (`PR #5` / `84389d2`) and its hardening pass (`feature/router-hardening`) are now implemented:
+
+- **Unified Chat API (`backend/app/api/routes/chat.py`):** `POST /api/v1/chat/messages` derives `user_id` and `workspace_id` strictly from JWT verification (`get_current_actor`), forbids extra spoofed fields, runs `run_orchestrator()`, and commits open Analytics transactions so flushed query history persists.
+- **Router & Orchestrator (`backend/app/orchestrator/`):** `route_request()` (prompt `1.1.0`) classifies into `support`, `sales`, `analytics`, or `unknown` with XML delimiter isolation, mixed-intent prompt-injection rules, strict JSON/type validation, and async offloading via `asyncio.to_thread()`.
+- **Dispatch & Confidence Contract (`backend/app/orchestrator/dispatch.py`):** allowlisted dispatch enforces `decision.handoff_required` before executing any specialist, checks trusted `actor_id` and `workspace_id` for Analytics, keeps `AgentResult.confidence` as the specialist's own reported confidence (`0.0` when unreported), and preserves the original `RoutingDecision` (including routing confidence) under `metadata["routing"]`.
+- **Support RAG wrapper:** `backend/app/agents/support_agent/adapter.py` adapts the Support nodes to `async def run_agent(request: AgentRequest) -> AgentResult`.
+- **Detailed docs:** see [docs/architecture/router_agent.md](docs/architecture/router_agent.md).
+- **Still Planned (overall platform):** dedicated chat rate-limit setting, conversation memory subsystem, streaming chat UI, and persistent human-handoff queue UI.
