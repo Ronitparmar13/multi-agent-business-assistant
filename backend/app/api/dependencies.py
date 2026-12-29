@@ -26,6 +26,7 @@ from app.core.auth import (
     VerifiedPrincipal,
     build_default_token_verifier,
 )
+from app.core.oauth import resolve_session_principal
 from app.core.config import Settings, get_settings
 from app.core.security import (
     DEFAULT_RATE_LIMITER,
@@ -86,37 +87,62 @@ def get_request_id(request: Request) -> str | None:
 
 
 def get_current_principal(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
     verifier: TokenVerifier = Depends(get_token_verifier),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_runtime_settings),
 ) -> VerifiedPrincipal:
-    """Verify Authorization Bearer JWT and return ``VerifiedPrincipal``.
+    """Verify either Bearer JWT or OAuth HttpOnly session cookie.
 
-    Fails closed with HTTP 401 on missing/malformed/invalid tokens and HTTP 503
-    when server-side JWT verification is unconfigured.
+    Fails closed with HTTP 401 when neither credential is present/valid and
+    HTTP 503 when JWT verification is requested while unconfigured.
     """
-    if (
-        credentials is None
-        or credentials.scheme.lower() != "bearer"
-        or not credentials.credentials
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    try:
-        return verifier.verify_bearer_token(credentials.credentials)
-    except AuthenticationConfigurationError:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service is not configured.",
-        ) from None
-    except AuthenticationError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired authentication token.",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from None
+    if credentials is not None:
+        if credentials.scheme.lower() != "bearer" or not credentials.credentials:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication required.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        try:
+            return verifier.verify_bearer_token(credentials.credentials)
+        except AuthenticationConfigurationError:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication service is not configured.",
+            ) from None
+        except AuthenticationError:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired authentication token.",
+                headers={"WWW-Authenticate": "Bearer"},
+            ) from None
+
+    session_cookie = request.cookies.get(settings.oauth_session_cookie_name, "").strip()
+    if session_cookie:
+        try:
+            principal = resolve_session_principal(db, session_cookie)
+            db.commit()
+            return principal
+        except AuthenticationError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired session.",
+            ) from None
+        except SQLAlchemyError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication session storage is temporarily unavailable.",
+            ) from None
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication required.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 def get_current_actor(

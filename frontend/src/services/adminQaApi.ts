@@ -21,6 +21,7 @@ export class AdminQaApiError extends Error {
 export interface AdminQaClientOptions {
   baseUrl?: string;
   getAccessToken: () => string | null;
+  isCookieSession?: () => boolean;
   fetchImpl?: typeof fetch;
 }
 
@@ -45,12 +46,12 @@ export function createAdminQaApiClient(options: AdminQaClientOptions) {
 
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const token = options.getAccessToken()?.trim();
-    if (!token) {
+    if (!token && !options.isCookieSession?.()) {
       throw new AdminQaApiError("Authentication required. Please enter a bearer token.", 401);
     }
 
     const headers = new Headers(init.headers);
-    headers.set("Authorization", `Bearer ${token}`);
+    if (token) headers.set("Authorization", `Bearer ${token}`);
     if (init.body !== undefined && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
@@ -58,7 +59,7 @@ export function createAdminQaApiClient(options: AdminQaClientOptions) {
     const response = await fetchImpl(`${baseUrl}${path}`, {
       ...init,
       headers,
-      credentials: "omit",
+      credentials: "include",
     });
     const data = await parseJsonSafe(response);
     const requestId =

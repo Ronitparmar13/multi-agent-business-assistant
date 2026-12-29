@@ -26,6 +26,7 @@ export class AnalyticsApiError extends Error {
 export interface AnalyticsClientOptions {
   baseUrl?: string;
   getAccessToken: () => string | null;
+  isCookieSession?: () => boolean;
   fetchImpl?: typeof fetch;
 }
 
@@ -56,9 +57,9 @@ export function createAnalyticsApiClient(options: AnalyticsClientOptions) {
   const baseUrl = normalizeBaseUrl(options.baseUrl);
   const fetchImpl = options.fetchImpl ?? fetch;
 
-  function requireToken(): string {
-    const token = options.getAccessToken()?.trim();
-    if (!token) {
+  function requireToken(): string | null {
+    const token = options.getAccessToken()?.trim() ?? null;
+    if (!token && !options.isCookieSession?.()) {
       throw new AnalyticsApiError("Authentication required. Please enter a bearer token.", 401);
     }
     return token;
@@ -67,7 +68,7 @@ export function createAnalyticsApiClient(options: AnalyticsClientOptions) {
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const token = requireToken();
     const headers = new Headers(init.headers);
-    headers.set("Authorization", `Bearer ${token}`);
+    if (token) headers.set("Authorization", `Bearer ${token}`);
     if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
@@ -75,7 +76,7 @@ export function createAnalyticsApiClient(options: AnalyticsClientOptions) {
     const response = await fetchImpl(`${baseUrl}${path}`, {
       ...init,
       headers,
-      credentials: "omit",
+      credentials: options.isCookieSession?.() ? "include" : "omit",
     });
 
     const data = await parseJsonSafe(response);
@@ -128,8 +129,8 @@ export function createAnalyticsApiClient(options: AnalyticsClientOptions) {
         return new Promise<DatasetDetail>((resolve, reject) => {
           const xhr = new XMLHttpRequest();
           xhr.open("POST", `${baseUrl}/api/v1/analytics/datasets`);
-          xhr.withCredentials = false;
-          xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+          xhr.withCredentials = Boolean(options.isCookieSession?.());
+          if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
 
           xhr.upload.addEventListener("progress", (event) => {
             if (event.lengthComputable && optionsArg.onProgress) {
@@ -245,12 +246,14 @@ export function createAnalyticsApiClient(options: AnalyticsClientOptions) {
 
     async exportQueryCsv(datasetId: string, queryId: string): Promise<{ filename: string; blob: Blob }> {
       const token = requireToken();
+      const headers = new Headers();
+      if (token) headers.set("Authorization", `Bearer ${token}`);
       const response = await fetchImpl(
         `${baseUrl}/api/v1/analytics/datasets/${encodeURIComponent(datasetId)}/queries/${encodeURIComponent(queryId)}/export`,
         {
           method: "GET",
-          headers: { Authorization: `Bearer ${token}` },
-          credentials: "omit",
+          headers,
+          credentials: options.isCookieSession?.() ? "include" : "omit",
         }
       );
       if (!response.ok) {

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AdminQaApiError, type AdminQaApiClient } from "../../services/adminQaApi";
 import type { AnalyticsApiClient } from "../../services/analyticsApi";
 import type { ChatApiClient } from "../../services/chatApi";
+import type { PlatformApiClient } from "../../services/platformApi";
 import type { SalesApiClient } from "../../services/salesApi";
 import type {
   AdminQAStatusResponse,
@@ -12,6 +13,8 @@ import type {
 } from "../../types/adminQa";
 import type { DatasetSummary } from "../../types/analytics";
 import { AnalyticsQaTab, SalesQaTab, SupportQaTab } from "./AgentQaTabs";
+import { HandoffQueueTab } from "./HandoffQueueTab";
+import { KnowledgeBaseTab } from "./KnowledgeBaseTab";
 import {
   buildQaReportCsv,
   buildQaReportJson,
@@ -25,11 +28,14 @@ interface AdminQaWorkspaceProps {
   chatClient: ChatApiClient;
   salesClient: SalesApiClient;
   analyticsClient: AnalyticsApiClient;
+  platformClient: PlatformApiClient;
   onUnauthorized: () => void;
 }
 
 type QaTab =
   | "overview"
+  | "handoffs"
+  | "kb"
   | "router"
   | "support"
   | "sales"
@@ -50,6 +56,7 @@ export function AdminQaWorkspace({
   chatClient,
   salesClient,
   analyticsClient,
+  platformClient,
   onUnauthorized,
 }: AdminQaWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<QaTab>("overview");
@@ -264,6 +271,8 @@ export function AdminQaWorkspace({
 
   const tabs: Array<{ id: QaTab; label: string }> = [
     { id: "overview", label: "Overview" },
+    { id: "handoffs", label: "Hand-off Queue" },
+    { id: "kb", label: "Knowledge Base" },
     { id: "router", label: "Router" },
     { id: "support", label: "Support" },
     { id: "sales", label: "Sales" },
@@ -374,6 +383,10 @@ export function AdminQaWorkspace({
           </section>
         </div>
       )}
+
+      {activeTab === "handoffs" && <HandoffQueueTab platformClient={platformClient} />}
+
+      {activeTab === "kb" && <KnowledgeBaseTab platformClient={platformClient} />}
 
       {activeTab === "router" && (
         <RouterPlaygroundTab

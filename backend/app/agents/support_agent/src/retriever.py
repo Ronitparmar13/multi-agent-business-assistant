@@ -65,6 +65,37 @@ def reset_retriever_cache() -> None:
         _collection = None
 
 
+def upsert_document_chunks(
+    *,
+    ids: list[str],
+    documents: list[str],
+    metadatas: list[dict[str, Any]],
+) -> int:
+    """Upsert chunk embeddings into the shared Support ChromaDB collection."""
+    if not ids:
+        return 0
+    collection = _get_collection()
+    if collection is None:
+        raise RuntimeError("Support ChromaDB collection is unavailable.")
+    batch_size = 100
+    for start in range(0, len(documents), batch_size):
+        end = start + batch_size
+        collection.upsert(
+            ids=ids[start:end],
+            documents=documents[start:end],
+            metadatas=metadatas[start:end],
+        )
+    return len(documents)
+
+
+def delete_document_chunks(*, doc_id: str) -> None:
+    """Delete all ChromaDB chunks belonging to an uploaded KnowledgeDocument ID."""
+    collection = _get_collection()
+    if collection is None:
+        return
+    collection.delete(where={"doc_id": doc_id})
+
+
 def get_knowledge_base_status() -> dict[str, Any]:
     """Inspect Support PDFs and local ChromaDB index without loading embeddings."""
     pdf_files = (

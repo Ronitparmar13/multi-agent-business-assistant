@@ -1,0 +1,486 @@
+"""Google OAuth 2.0 / OIDC (Authorization Code + PKCE) and DB session service.
+
+Security invariants:
+- Single-use CSRF ``state`` stored as SHA-256 hash in ``oauth_states``.
+- PKCE S256 (``code_verifier`` / ``code_challenge``) and OIDC ``nonce`` verified.
+- Google ID token signature verified against Google JWKS (RS256) with strict
+  ``iss``, ``aud``, ``exp``, ``nonce``, and ``email_verified == True`` checks.
+- Opaque session tokens are stored ONLY as SHA-256 hashes in ``user_sessions``.
+- ``admin`` role is granted strictly via ``OAUTH_ADMIN_EMAILS`` allowlist.
+- Never logs or returns client secrets, raw session tokens, or code verifiers.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from urllib.parse import urlencode
+
+import httpx
+import jwt
+from jwt import PyJWKClient
+from jwt.exceptions import InvalidTokenError, PyJWKClientError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.auth import AuthenticationError, VerifiedPrincipal
+from app.core.config import Settings
+from app.database.models import (
+    OAuthState,
+    User,
+    UserSession,
+    Workspace,
+    WorkspaceMembership,
+)
+
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
+
+_google_jwks_client: PyJWKClient | None = None
+
+
+class OAuthConfigurationError(RuntimeError):
+    """Raised when Google OAuth environment credentials are not configured."""
+
+
+class OAuthFlowError(PermissionError):
+    """Raised when OAuth state, PKCE, token exchange, or ID token checks fail."""
+
+
+def sha256_hex(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _as_utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def is_google_oauth_configured(settings: Settings) -> bool:
+    return bool(
+        settings.google_oauth_client_id.strip()
+        and settings.google_oauth_client_secret.strip()
+        and settings.google_oauth_redirect_uri.strip()
+    )
+
+
+def _parse_admin_emails(raw: str) -> frozenset[str]:
+    return frozenset(
+        item.strip().lower() for item in raw.split(",") if item.strip()
+    )
+
+
+def _pkce_challenge(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def _safe_relative_redirect(raw: str | None) -> str:
+    if not raw:
+        return "/"
+    cleaned = raw.strip()
+    if cleaned.startswith("/") and not cleaned.startswith("//"):
+        return cleaned[:512]
+    return "/"
+
+
+def _get_google_jwks_client() -> PyJWKClient:
+    global _google_jwks_client
+    if _google_jwks_client is None:
+        _google_jwks_client = PyJWKClient(
+            GOOGLE_JWKS_URL,
+            cache_jwk_set=True,
+            lifespan=3600,
+        )
+    return _google_jwks_client
+
+
+def create_google_authorization_url(
+    db: Session,
+    settings: Settings,
+    *,
+    redirect_after: str = "/",
+) -> str:
+    """Create a single-use PKCE/CSRF state row and return Google's consent URL."""
+    if not is_google_oauth_configured(settings):
+        raise OAuthConfigurationError(
+            "Google OAuth credentials are not configured on this server."
+        )
+
+    raw_state = secrets.token_urlsafe(32)
+    code_verifier = secrets.token_urlsafe(48)
+    nonce = secrets.token_urlsafe(32)
+    expires_at = _utcnow() + timedelta(seconds=settings.oauth_state_ttl_seconds)
+
+    db.add(
+        OAuthState(
+            state_hash=sha256_hex(raw_state),
+            provider="google",
+            code_verifier=code_verifier,
+            nonce=nonce,
+            redirect_after=_safe_relative_redirect(redirect_after),
+            expires_at=expires_at,
+        )
+    )
+    db.commit()
+
+    params = {
+        "client_id": settings.google_oauth_client_id.strip(),
+        "redirect_uri": settings.google_oauth_redirect_uri.strip(),
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": raw_state,
+        "nonce": nonce,
+        "code_challenge": _pkce_challenge(code_verifier),
+        "code_challenge_method": "S256",
+        "prompt": "select_account",
+        "access_type": "online",
+    }
+    return f"{GOOGLE_AUTH_URL}?{urlencode(params)}"
+
+
+def consume_oauth_state(db: Session, *, raw_state: str, provider: str) -> OAuthState:
+    """Atomically fetch and consume a single-use OAuth state record."""
+    if not raw_state or len(raw_state) > 256:
+        raise OAuthFlowError("Invalid OAuth state parameter.")
+
+    record = db.get(OAuthState, sha256_hex(raw_state))
+    now = _utcnow()
+    if record is None or record.provider != provider:
+        raise OAuthFlowError("Unknown or invalid OAuth state.")
+    if record.consumed_at is not None:
+        raise OAuthFlowError("OAuth state has already been used.")
+    if _as_utc(record.expires_at) <= now:
+        raise OAuthFlowError("OAuth login session has expired. Please try again.")
+
+    record.consumed_at = now
+    db.flush()
+    return record
+
+
+async def exchange_google_code(
+    *,
+    code: str,
+    code_verifier: str,
+    settings: Settings,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    """Exchange authorization code + PKCE verifier for Google tokens."""
+    if not is_google_oauth_configured(settings):
+        raise OAuthConfigurationError("Google OAuth credentials are not configured.")
+
+    data = {
+        "code": code,
+        "client_id": settings.google_oauth_client_id.strip(),
+        "client_secret": settings.google_oauth_client_secret.strip(),
+        "redirect_uri": settings.google_oauth_redirect_uri.strip(),
+        "grant_type": "authorization_code",
+        "code_verifier": code_verifier,
+    }
+    close_client = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=15.0)
+    try:
+        resp = await client.post(GOOGLE_TOKEN_URL, data=data)
+    except httpx.HTTPError as exc:
+        raise OAuthFlowError(f"Google token exchange failed ({type(exc).__name__}).") from None
+    finally:
+        if close_client:
+            await client.aclose()
+
+    if resp.status_code != 200:
+        raise OAuthFlowError("Google rejected the authorization code.")
+    payload = resp.json()
+    if not isinstance(payload, dict) or not isinstance(payload.get("id_token"), str):
+        raise OAuthFlowError("Google token response did not include an ID token.")
+    return payload
+
+
+def verify_google_id_token(
+    id_token: str,
+    *,
+    expected_nonce: str,
+    settings: Settings,
+    jwks_key_override: Any = None,
+) -> dict[str, Any]:
+    """Verify Google RS256 ID token signature, audience, issuer, nonce, and email_verified."""
+    try:
+        if jwks_key_override is not None:
+            key = jwks_key_override
+        else:
+            key = _get_google_jwks_client().get_signing_key_from_jwt(id_token).key
+
+        claims = jwt.decode(
+            id_token,
+            key=key,
+            algorithms=["RS256"],
+            audience=settings.google_oauth_client_id.strip(),
+            options={
+                "verify_signature": True,
+                "verify_exp": True,
+                "verify_aud": True,
+                "verify_iss": False,
+                "require": ["sub", "email", "exp", "aud", "iss"],
+            },
+        )
+    except (InvalidTokenError, PyJWKClientError):
+        raise OAuthFlowError("Google ID token verification failed.") from None
+
+    if str(claims.get("iss", "")) not in GOOGLE_ISSUERS:
+        raise OAuthFlowError("Invalid Google ID token issuer.")
+    if not secrets.compare_digest(str(claims.get("nonce", "")), expected_nonce):
+        raise OAuthFlowError("Google ID token nonce mismatch.")
+    if claims.get("email_verified") is not True:
+        raise OAuthFlowError("Google account email must be verified to sign in.")
+    email = str(claims.get("email", "")).strip().lower()
+    sub = str(claims.get("sub", "")).strip()
+    if not email or not sub:
+        raise OAuthFlowError("Google ID token missing required identity claims.")
+    return claims
+
+
+def _ensure_membership(
+    db: Session,
+    *,
+    user_id: str,
+    workspace_id: str,
+    role: str,
+) -> None:
+    existing = db.execute(
+        select(WorkspaceMembership).where(
+            WorkspaceMembership.user_id == user_id,
+            WorkspaceMembership.workspace_id == workspace_id,
+            WorkspaceMembership.role == role,
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        db.add(
+            WorkspaceMembership(
+                user_id=user_id,
+                workspace_id=workspace_id,
+                role=role,
+            )
+        )
+        db.flush()
+
+
+def provision_google_user_and_session(
+    db: Session,
+    claims: dict[str, Any],
+    settings: Settings,
+) -> tuple[User, str, str]:
+    """Upsert Google user, ensure personal workspace/memberships, and create DB session.
+
+    Returns ``(user, active_workspace_id, raw_session_token)``.
+    """
+    sub = str(claims["sub"]).strip()
+    email = str(claims["email"]).strip().lower()
+    display_name = str(claims.get("name") or email.split("@")[0]).strip()[:255]
+    avatar_raw = claims.get("picture")
+    avatar_url = (
+        avatar_raw.strip()[:1024]
+        if isinstance(avatar_raw, str) and avatar_raw.strip().startswith("https://")
+        else None
+    )
+
+    user = db.execute(
+        select(User).where(
+            User.oauth_provider == "google",
+            User.oauth_subject == sub,
+        )
+    ).scalar_one_or_none()
+
+    if user is None:
+        # Link by verified email if an account already exists with verified email.
+        by_email = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+        if by_email is not None:
+            raise OAuthFlowError(
+                "An account with this email is already registered under a different sign-in."
+            )
+        user = User(
+            id=str(uuid.uuid4()),
+            email=email,
+            email_verified=True,
+            display_name=display_name,
+            avatar_url=avatar_url,
+            oauth_provider="google",
+            oauth_subject=sub,
+            is_active=True,
+        )
+        db.add(user)
+        db.flush()
+    else:
+        if not user.is_active:
+            raise OAuthFlowError("This account has been disabled.")
+        user.display_name = display_name
+        user.avatar_url = avatar_url
+        user.email_verified = True
+        db.flush()
+
+    # Personal isolated workspace for every first-time user.
+    personal_ws_id = f"ws-{user.id[:12]}"
+    personal_ws = db.get(Workspace, personal_ws_id)
+    if personal_ws is None:
+        personal_ws = Workspace(
+            id=personal_ws_id,
+            name=f"{display_name}'s Workspace",
+            slug=personal_ws_id,
+            is_personal=True,
+            created_by_user_id=user.id,
+        )
+        db.add(personal_ws)
+        db.flush()
+
+    # Owner of their own personal workspace + sales_rep so they can exercise core tools.
+    for role in ("owner", "sales_rep"):
+        _ensure_membership(db, user_id=user.id, workspace_id=personal_ws.id, role=role)
+
+    is_admin = email in _parse_admin_emails(settings.oauth_admin_emails)
+    active_workspace_id = personal_ws.id
+    if is_admin:
+        _ensure_membership(db, user_id=user.id, workspace_id=personal_ws.id, role="admin")
+        default_admin_ws = settings.oauth_admin_default_workspace_id.strip()
+        if default_admin_ws:
+            admin_ws = db.get(Workspace, default_admin_ws)
+            if admin_ws is None:
+                admin_ws = Workspace(
+                    id=default_admin_ws,
+                    name="Team Workspace",
+                    slug=default_admin_ws.lower()[:128],
+                    is_personal=False,
+                    created_by_user_id=user.id,
+                )
+                db.add(admin_ws)
+                db.flush()
+            for role in ("admin", "owner", "sales_rep", "analyst"):
+                _ensure_membership(
+                    db, user_id=user.id, workspace_id=admin_ws.id, role=role
+                )
+            active_workspace_id = admin_ws.id
+
+    raw_session_token = secrets.token_urlsafe(32)
+    now = _utcnow()
+    expires_at = now + timedelta(hours=settings.oauth_session_ttl_hours)
+    db.add(
+        UserSession(
+            token_hash=sha256_hex(raw_session_token),
+            user_id=user.id,
+            workspace_id=active_workspace_id,
+            expires_at=expires_at,
+            last_seen_at=now,
+        )
+    )
+    db.commit()
+    return user, active_workspace_id, raw_session_token
+
+
+def resolve_session_principal(
+    db: Session,
+    raw_session_token: str,
+) -> VerifiedPrincipal:
+    """Resolve an opaque session cookie to a ``VerifiedPrincipal``."""
+    cleaned = (raw_session_token or "").strip()
+    if not cleaned or len(cleaned) > 256:
+        raise AuthenticationError("Invalid session token.")
+
+    session_row = db.execute(
+        select(UserSession).where(UserSession.token_hash == sha256_hex(cleaned))
+    ).scalar_one_or_none()
+    now = _utcnow()
+    if session_row is None or session_row.revoked_at is not None:
+        raise AuthenticationError("Session is invalid or revoked.")
+    if _as_utc(session_row.expires_at) <= now:
+        raise AuthenticationError("Session has expired.")
+
+    user = db.get(User, session_row.user_id)
+    if user is None or not user.is_active:
+        raise AuthenticationError("Account is inactive or unavailable.")
+
+    memberships = db.execute(
+        select(WorkspaceMembership.role).where(
+            WorkspaceMembership.user_id == user.id,
+            WorkspaceMembership.workspace_id == session_row.workspace_id,
+        )
+    ).scalars().all()
+    roles = frozenset(r.strip().lower() for r in memberships if r and r.strip())
+
+    session_row.last_seen_at = now
+    db.flush()
+
+    return VerifiedPrincipal(
+        user_id=user.email,
+        workspace_id=session_row.workspace_id,
+        roles=roles,
+        issuer="oauth:google",
+        audience=("maba-web",),
+        token_id=session_row.id,
+        expires_at=_as_utc(session_row.expires_at),
+        auth_source="oauth_session",
+    )
+
+
+def list_user_workspaces(db: Session, user_email: str) -> list[dict[str, Any]]:
+    user = db.execute(select(User).where(User.email == user_email)).scalar_one_or_none()
+    if user is None:
+        return []
+    memberships = db.execute(
+        select(Workspace, WorkspaceMembership.role)
+        .join(WorkspaceMembership, WorkspaceMembership.workspace_id == Workspace.id)
+        .where(WorkspaceMembership.user_id == user.id)
+    ).all()
+    grouped: dict[str, dict[str, Any]] = {}
+    for ws, role in memberships:
+        entry = grouped.setdefault(
+            ws.id,
+            {
+                "id": ws.id,
+                "name": ws.name,
+                "is_personal": ws.is_personal,
+                "roles": [],
+            },
+        )
+        entry["roles"].append(role)
+    for entry in grouped.values():
+        entry["roles"] = sorted(set(entry["roles"]))
+    return sorted(grouped.values(), key=lambda x: (not x["is_personal"], x["id"]))
+
+
+def switch_session_workspace(
+    db: Session,
+    *,
+    session_id: str,
+    target_workspace_id: str,
+) -> str:
+    session_row = db.get(UserSession, session_id)
+    if session_row is None or session_row.revoked_at is not None:
+        raise AuthenticationError("Session is invalid or revoked.")
+    allowed = db.execute(
+        select(WorkspaceMembership.id).where(
+            WorkspaceMembership.user_id == session_row.user_id,
+            WorkspaceMembership.workspace_id == target_workspace_id,
+        )
+    ).first()
+    if allowed is None:
+        raise PermissionError("You are not a member of the requested workspace.")
+    session_row.workspace_id = target_workspace_id
+    db.commit()
+    return target_workspace_id
+
+
+def revoke_session(db: Session, raw_session_token: str) -> None:
+    if not raw_session_token:
+        return
+    session_row = db.execute(
+        select(UserSession).where(UserSession.token_hash == sha256_hex(raw_session_token))
+    ).scalar_one_or_none()
+    if session_row is not None and session_row.revoked_at is None:
+        session_row.revoked_at = _utcnow()
+        db.commit()

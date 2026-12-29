@@ -1,13 +1,24 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 
+import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { type AnalyticsApiClient } from "../../services/analyticsApi";
 import { ChatApiError, type ChatApiClient } from "../../services/chatApi";
+import type { PlatformApiClient } from "../../services/platformApi";
 import type { DatasetSummary } from "../../types/analytics";
 import type { AgentResult, RoutingMetadata } from "../../types/chat";
 
 interface ChatWorkspaceProps {
   chatClient: ChatApiClient;
   analyticsClient: AnalyticsApiClient;
+  platformClient?: PlatformApiClient;
   onUnauthorized: () => void;
 }
 
@@ -68,15 +79,19 @@ function makeConversationId(): string {
 export function ChatWorkspace({
   chatClient,
   analyticsClient,
+  platformClient,
   onUnauthorized,
 }: ChatWorkspaceProps) {
   const [conversationId, setConversationId] = useState<string>(makeConversationId);
   const [entries, setEntries] = useState<ChatEntry[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [streamStage, setStreamStage] = useState<string | null>(null);
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
   const [selectedDatasetId, setSelectedDatasetId] = useState("");
+  const [uploadingFile, setUploadingFile] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const logEndRef = useRef<HTMLDivElement | null>(null);
   const inputId = useId();
   const datasetSelectId = useId();
@@ -98,13 +113,52 @@ export function ChatWorkspace({
 
   useEffect(() => {
     logEndRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
-  }, [entries, sending]);
+  }, [entries, sending, streamStage]);
+
+  async function handleInlineDatasetUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setUploadingFile(true);
+    setGlobalError(null);
+    setNotice(null);
+    try {
+      const uploaded = await analyticsClient.uploadDataset(file);
+      const listRes = await analyticsClient.listDatasets({ limit: 50 });
+      setDatasets(listRes.items);
+      setSelectedDatasetId(uploaded.id);
+      setNotice(`Uploaded & attached "${uploaded.original_filename}" (${uploaded.row_count} rows).`);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Dataset upload failed.");
+    } finally {
+      setUploadingFile(false);
+    }
+  }
+
+  async function handleRequestHuman() {
+    if (!platformClient || sending) return;
+    const lastUserText = [...entries].reverse().find((e) => e.role === "user")?.text;
+    setGlobalError(null);
+    setNotice(null);
+    try {
+      const ticket = await platformClient.createHandoff({
+        conversation_id: conversationId,
+        query: lastUserText || input.trim() || "User requested direct human support.",
+        reason: "Customer requested a human agent from Chat.",
+      });
+      setNotice(`Escalated to human hand-off queue (ticket ID: ${ticket.id.slice(0, 8)}).`);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Unable to request human hand-off.");
+    }
+  }
 
   async function sendQuery(rawText: string) {
     const query = rawText.trim();
     if (!query || sending) return;
     setGlobalError(null);
+    setNotice(null);
     setSending(true);
+    setStreamStage("Classifying intent with Main Router...");
     const userEntry: ChatEntry = {
       id: `u-${Date.now()}-${Math.random()}`,
       role: "user",
@@ -116,11 +170,21 @@ export function ChatWorkspace({
     setInput("");
 
     try {
-      const response = await chatClient.sendMessage({
-        query,
-        conversation_id: conversationId,
-        dataset_id: selectedDatasetId || undefined,
-      });
+      const response =
+        typeof chatClient.streamMessage === "function"
+          ? await chatClient.streamMessage(
+              {
+                query,
+                conversation_id: conversationId,
+                dataset_id: selectedDatasetId || undefined,
+              },
+              (st) => setStreamStage(st.message)
+            )
+          : await chatClient.sendMessage({
+              query,
+              conversation_id: conversationId,
+              dataset_id: selectedDatasetId || undefined,
+            });
       setEntries((prev) => [
         ...prev,
         {
@@ -156,6 +220,7 @@ export function ChatWorkspace({
       ]);
     } finally {
       setSending(false);
+      setStreamStage(null);
     }
   }
 
@@ -174,6 +239,7 @@ export function ChatWorkspace({
   function handleReset() {
     setEntries([]);
     setGlobalError(null);
+    setNotice(null);
     setConversationId(makeConversationId());
   }
 
@@ -185,12 +251,22 @@ export function ChatWorkspace({
             Unified Router &amp; Assistant Chat
           </h2>
           <p className="muted" style={{ margin: 0 }}>
-            Routes every message through <span className="mono">POST /api/v1/chat/messages</span>{" "}
-            to Support RAG, Sales, Analytics, or safe handoff. History lives in this browser
-            session only (no cross-session memory yet).
+            Streams routing stages via <span className="mono">POST /api/v1/chat/stream</span>{" "}
+            to Support RAG, Sales, Analytics, or the Human Hand-off Queue. Transcripts stay in
+            this browser session until Nayana&apos;s shared memory PR is merged.
           </p>
         </div>
         <div className="row">
+          {platformClient && (
+            <button
+              type="button"
+              className="btn-outline btn-sm"
+              onClick={() => void handleRequestHuman()}
+              disabled={sending}
+            >
+              Talk to human
+            </button>
+          )}
           <button type="button" className="btn-outline btn-sm" onClick={handleReset} disabled={sending}>
             New conversation
           </button>
@@ -200,19 +276,31 @@ export function ChatWorkspace({
       <div className="chat-toolbar">
         <div className="chat-dataset-picker">
           <label htmlFor={datasetSelectId}>Optional Analytics dataset context</label>
-          <select
-            id={datasetSelectId}
-            value={selectedDatasetId}
-            onChange={(event) => setSelectedDatasetId(event.target.value)}
-            disabled={sending}
-          >
-            <option value="">None (Support / Sales / clarification only)</option>
-            {datasets.map((ds) => (
-              <option key={ds.id} value={ds.id}>
-                {ds.original_filename} ({ds.row_count} rows · {ds.file_type.toUpperCase()})
-              </option>
-            ))}
-          </select>
+          <div className="row" style={{ flexWrap: "nowrap" }}>
+            <select
+              id={datasetSelectId}
+              value={selectedDatasetId}
+              onChange={(event) => setSelectedDatasetId(event.target.value)}
+              disabled={sending || uploadingFile}
+            >
+              <option value="">None (Support / Sales / clarification only)</option>
+              {datasets.map((ds) => (
+                <option key={ds.id} value={ds.id}>
+                  {ds.original_filename} ({ds.row_count} rows · {ds.file_type.toUpperCase()})
+                </option>
+              ))}
+            </select>
+            <label className="btn-outline btn-sm file-upload-label" style={{ whiteSpace: "nowrap" }}>
+              {uploadingFile ? "Uploading..." : "+ CSV/XLSX"}
+              <input
+                type="file"
+                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                disabled={uploadingFile || sending}
+                onChange={(e) => void handleInlineDatasetUpload(e)}
+                hidden
+              />
+            </label>
+          </div>
         </div>
         <div className="chip-row" aria-label="Sample prompts">
           {STARTER_PROMPTS.map((item) => (
@@ -230,8 +318,13 @@ export function ChatWorkspace({
       </div>
 
       {globalError && (
-        <div role="alert" className="banner banner-error" style={{ marginBlockEnd: "0.75rem" }}>
+        <div role="alert" className="banner banner-error">
           {globalError}
+        </div>
+      )}
+      {notice && (
+        <div className="banner banner-success">
+          {notice}
         </div>
       )}
 
@@ -243,8 +336,8 @@ export function ChatWorkspace({
       >
         {entries.length === 0 ? (
           <div className="empty-state">
-            Ask a Support policy question, share a Sales enquiry, select a dataset for Analytics,
-            or test how the Router handles greetings and ambiguous requests.
+            Ask a Support policy question, share a Sales enquiry, upload/select a CSV or Excel
+            dataset for Analytics, or request a human agent.
           </div>
         ) : (
           entries.map((entry) => {
@@ -309,7 +402,7 @@ export function ChatWorkspace({
                   </p>
                 )}
 
-                <p className="chat-text">{entry.text}</p>
+                <SafeMarkdown text={entry.text} />
 
                 {result && result.citations.length > 0 && (
                   <details className="provenance-details">
@@ -339,7 +432,7 @@ export function ChatWorkspace({
         )}
         {sending && (
           <div className="chat-bubble chat-assistant muted">
-            Routing message through LangGraph orchestrator...
+            {streamStage || "Routing message through LangGraph orchestrator..."}
           </div>
         )}
         <div ref={logEndRef} />
@@ -359,7 +452,7 @@ export function ChatWorkspace({
           disabled={sending}
         />
         <button type="submit" className="btn-primary" disabled={sending || !input.trim()}>
-          {sending ? "Sending..." : "Send"}
+          {sending ? "Streaming..." : "Send"}
         </button>
       </form>
     </section>

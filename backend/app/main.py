@@ -17,8 +17,11 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.routes.admin_qa import router as admin_qa_router
 from app.api.routes.analytics import router as analytics_router
-from app.api.routes.sales import router as sales_router
+from app.api.routes.auth import router as auth_router
 from app.api.routes.chat import router as chat_router
+from app.api.routes.handoffs import router as handoffs_router
+from app.api.routes.kb import router as kb_router
+from app.api.routes.sales import router as sales_router
 from app.core.config import Settings, get_settings
 from app.database.session import get_engine, reset_engine
 
@@ -62,7 +65,7 @@ def create_app(
         app.add_middleware(
             CORSMiddleware,
             allow_origins=cors_origins,
-            allow_credentials=False,
+            allow_credentials=True,
             allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
             expose_headers=["X-Request-ID", "Retry-After"],
@@ -85,6 +88,11 @@ def create_app(
             max_bytes = max(
                 max_bytes,
                 int(runtime_settings.analytics_max_upload_size_mb) * 1024 * 1024 + 262_144,
+            )
+        elif request.method == "POST" and request.url.path == "/api/v1/admin/kb/documents":
+            max_bytes = max(
+                max_bytes,
+                int(runtime_settings.kb_max_upload_size_mb) * 1024 * 1024 + 262_144,
             )
         if request.method in {"POST", "PUT", "PATCH"}:
             content_length_raw = request.headers.get("content-length")
@@ -190,9 +198,12 @@ def create_app(
             )
         return {"status": "ok", "database": "ok"}
 
+    app.include_router(auth_router)
     app.include_router(sales_router)
     app.include_router(analytics_router)
     app.include_router(chat_router)
+    app.include_router(handoffs_router)
+    app.include_router(kb_router)
     app.include_router(admin_qa_router)
     return app
 

@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 
+import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { AnalyticsResultsPanel } from "../analytics/AnalyticsResultsPanel";
 import { DatasetProfilePanel } from "../analytics/DatasetProfilePanel";
 import type { AdminQaApiClient } from "../../services/adminQaApi";
@@ -135,7 +136,9 @@ export function SupportQaTab({
               {call.requestId && <span className="muted mono">req:{call.requestId.slice(0, 8)}</span>}
             </div>
           </div>
-          <p style={{ margin: "0.75rem 0" }}>{call.result.answer || call.result.handoff_reason}</p>
+          <div style={{ margin: "0.75rem 0" }}>
+            <SafeMarkdown text={call.result.answer || call.result.handoff_reason || ""} />
+          </div>
           {call.result.citations.length > 0 ? (
             <div className="table-wrapper" tabIndex={0}>
               <table>

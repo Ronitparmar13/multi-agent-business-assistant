@@ -64,6 +64,7 @@ cd frontend && npm run lint && npm run typecheck && npm test && npm run build
 ## Documentation
 
 - [Local Development Guide](LOCAL_DEVELOPMENT.md)
+- [Google OAuth & Finalized Platform Architecture](docs/architecture/oauth_and_platform.md)
 - [Router Agent & Orchestration Architecture](docs/architecture/router_agent.md)
 - [Unified Chat & Admin Testing / QA Console](docs/architecture/testing_qa_console.md)
 - [Analytics Agent README](backend/app/agents/analytics_agent/README.md)

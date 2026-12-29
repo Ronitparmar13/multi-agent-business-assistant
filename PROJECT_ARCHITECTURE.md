@@ -296,3 +296,17 @@ Built directly on top of `feature/router-hardening` (`7044abb`):
 - **Local dev & fixtures (`scripts/`, `evaluation/fixtures/analytics/`, `LOCAL_DEVELOPMENT.md`):** Safe macOS/Linux `start_dev.sh` and `stop_dev.sh` plus deterministic `generate_test_fixtures.py`.
 - **Detailed docs:** see [docs/architecture/testing_qa_console.md](docs/architecture/testing_qa_console.md) and [LOCAL_DEVELOPMENT.md](LOCAL_DEVELOPMENT.md).
 - **Still Planned (overall platform):** persistent cross-session conversation memory, streaming chat responses, persistent human-handoff queue UI, and Playwright browser automation package.
+
+---
+
+## 14. Addendum — Google OAuth, Handoff Queue, KB Manager, SSE & 100-Q Eval (`feature/final-oauth-and-platform`)
+
+Built on `feature/e2e-project-completion` (`6ba0753`, migration `20251229_0006`):
+
+- **Google OAuth 2.0 / OIDC (`backend/app/core/oauth.py`, `backend/app/api/routes/auth.py`):** Authorization Code + PKCE (`S256`), single-use DB-backed CSRF `state`, OIDC `nonce`, Google RS256 JWKS ID-token verification, `email_verified=true` enforcement, personal workspace creation (`owner`, `sales_rep`), strict `OAUTH_ADMIN_EMAILS` admin allowlist, `HttpOnly` `SameSite=Lax` DB-backed sessions (`user_sessions`), workspace switching, and revocation on logout. Existing Bearer JWT verification remains supported for tests/CI.
+- **Human Hand-off Queue (`backend/app/api/routes/handoffs.py`, `HandoffQueueTab.tsx`):** Automatic `HandoffTicket` persistence on `handoff_required=True` + manual Chat **Talk to human** escalation + workspace-scoped `open`/`in_review`/`resolved`/`dismissed` management.
+- **Admin Knowledge Base Manager (`backend/app/services/kb_service.py`, `backend/app/api/routes/kb.py`, `KnowledgeBaseTab.tsx`):** PDF upload validation (`%PDF-`), `pymupdf` extraction, ChromaDB chunking/indexing, deletion of uploaded docs, bundled baseline protection.
+- **SSE Streaming Chat (`POST /api/v1/chat/stream`), Inline CSV/XLSX Upload & Safe Markdown (`SafeMarkdown.tsx`).**
+- **100-Query Router Eval (`evaluation/datasets/router_eval_v1.jsonl`, `backend/evaluation/router_agent/eval_router.py`):** Live NVIDIA prompt `1.1.0` achieved **97.00% accuracy (97/100)**, **93.75% handoff precision**, **100.00% handoff recall**, `p50=1175 ms`, `p95=5295 ms`.
+- **Full-Stack Deployment (`docker-compose.yml`, `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf`).**
+- **Detailed docs:** see [docs/architecture/oauth_and_platform.md](docs/architecture/oauth_and_platform.md).

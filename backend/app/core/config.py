@@ -74,6 +74,24 @@ class Settings(BaseSettings):
     auth_claim_workspace_id: str = Field(default="workspace_id")
     auth_claim_roles: str = Field(default="roles")
 
+    # Google OAuth 2.0 / OIDC (Authorization Code + PKCE, server-side HttpOnly sessions).
+    google_oauth_client_id: str = Field(default="")
+    google_oauth_client_secret: str = Field(default="")
+    google_oauth_redirect_uri: str = Field(
+        default="http://127.0.0.1:8000/api/v1/auth/callback/google"
+    )
+    oauth_frontend_redirect_url: str = Field(default="http://localhost:5173/")
+    oauth_admin_emails: str = Field(default="")
+    oauth_admin_default_workspace_id: str = Field(default="local-workspace")
+    oauth_session_cookie_name: str = Field(default="maba_session")
+    oauth_session_ttl_hours: int = Field(default=12, ge=1, le=168)
+    oauth_cookie_secure: bool = Field(default=False)
+    oauth_state_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+
+    # Admin Knowledge Base document upload settings.
+    kb_storage_dir: str = Field(default=str(REPO_ROOT / "storage" / "uploads" / "kb"))
+    kb_max_upload_size_mb: int = Field(default=15, ge=1, le=50)
+
     # API transport hardening.
     api_cors_origins: str = Field(default="")
     api_max_request_body_bytes: int = Field(default=65536, ge=1024, le=1048576)

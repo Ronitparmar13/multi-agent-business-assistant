@@ -15,7 +15,16 @@ export class ChatApiError extends Error {
 export interface ChatClientOptions {
   baseUrl?: string;
   getAccessToken: () => string | null;
+  isCookieSession?: () => boolean;
   fetchImpl?: typeof fetch;
+}
+
+export interface ChatStreamStatus {
+  stage: string;
+  message: string;
+  selected_agent?: string;
+  confidence?: number;
+  handoff_required?: boolean;
 }
 
 function normalizeBaseUrl(baseUrl: string | undefined): string {
@@ -37,24 +46,28 @@ export function createChatApiClient(options: ChatClientOptions) {
   const baseUrl = normalizeBaseUrl(options.baseUrl);
   const fetchImpl = options.fetchImpl ?? fetch;
 
+  function buildHeaders(): Headers {
+    const token = options.getAccessToken()?.trim();
+    if (!token && !options.isCookieSession?.()) {
+      throw new ChatApiError("Authentication required. Please sign in.", 401);
+    }
+    const headers = new Headers({ "Content-Type": "application/json" });
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    return headers;
+  }
+
   return {
     async sendMessage(
       payload: ChatMessageRequest,
       signal?: AbortSignal
     ): Promise<ChatCallResult> {
-      const token = options.getAccessToken()?.trim();
-      if (!token) {
-        throw new ChatApiError("Authentication required. Please enter a bearer token.", 401);
-      }
+      const headers = buildHeaders();
       const started = performance.now();
       const response = await fetchImpl(`${baseUrl}/api/v1/chat/messages`, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
+        headers,
         body: JSON.stringify(payload),
-        credentials: "omit",
+        credentials: "include",
         signal,
       });
       const durationMs = Math.max(0, Math.round(performance.now() - started));
@@ -78,6 +91,79 @@ export function createChatApiClient(options: ChatClientOptions) {
         result: data as unknown as AgentResult,
         requestId,
         durationMs,
+      };
+    },
+
+    async streamMessage(
+      payload: ChatMessageRequest,
+      onStatus: (status: ChatStreamStatus) => void,
+      signal?: AbortSignal
+    ): Promise<ChatCallResult> {
+      const headers = buildHeaders();
+      const started = performance.now();
+      const response = await fetchImpl(`${baseUrl}/api/v1/chat/stream`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+        credentials: "include",
+        signal,
+      });
+      const requestId = response.headers.get("X-Request-ID");
+      if (!response.ok) {
+        const data = await parseJsonSafe(response);
+        const detail =
+          typeof data?.detail === "string"
+            ? data.detail
+            : `Chat stream failed with status ${response.status}.`;
+        throw new ChatApiError(detail, response.status, requestId);
+      }
+      if (!response.body) {
+        return this.sendMessage(payload, signal);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finalResult: AgentResult | null = null;
+      let finalRequestId = requestId;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const chunks = buffer.split("\n\n");
+        buffer = chunks.pop() ?? "";
+        for (const chunk of chunks) {
+          let eventName = "message";
+          let dataRaw = "";
+          for (const line of chunk.split("\n")) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            if (line.startsWith("data:")) dataRaw += line.slice(5).trim();
+          }
+          if (!dataRaw) continue;
+          const parsed = JSON.parse(dataRaw) as Record<string, unknown>;
+          if (eventName === "status") {
+            onStatus(parsed as unknown as ChatStreamStatus);
+          } else if (eventName === "agent_result" || eventName === "handoff") {
+            finalResult = parsed.result as AgentResult;
+            if (typeof parsed.request_id === "string") finalRequestId = parsed.request_id;
+          } else if (eventName === "error") {
+            throw new ChatApiError(
+              typeof parsed.detail === "string" ? parsed.detail : "Chat stream error.",
+              503,
+              finalRequestId
+            );
+          }
+        }
+      }
+
+      if (!finalResult) {
+        throw new ChatApiError("Chat stream ended without a result.", 502, finalRequestId);
+      }
+      return {
+        result: finalResult,
+        requestId: finalRequestId,
+        durationMs: Math.max(0, Math.round(performance.now() - started)),
       };
     },
   };

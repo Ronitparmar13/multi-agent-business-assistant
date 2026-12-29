@@ -1245,3 +1245,66 @@ tbody tr.selected th {
     scroll-behavior: auto !important;
   }
 }
+
+/* Google OAuth, SafeMarkdown, Inline Upload & Responsive Polish */
+.google-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  padding: 0.65rem 1.15rem;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 700;
+  text-decoration: none;
+  border: 1px solid var(--accent-hover);
+}
+
+.google-btn:hover {
+  background: var(--accent-hover);
+}
+
+.inline-ws-select {
+  display: inline-block;
+  width: auto;
+  min-height: 32px;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.85rem;
+  margin-inline-start: 0.25rem;
+}
+
+.file-upload-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  min-height: 40px;
+  padding: 0.4rem 0.75rem;
+  border-radius: 7px;
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+.md-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 0.94rem;
+}
+
+.md-paragraph {
+  margin: 0;
+}
+
+.md-list {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.table-wrapper td {
+  overflow-wrap: anywhere;
+}

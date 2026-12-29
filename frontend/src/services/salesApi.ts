@@ -30,6 +30,7 @@ export class SalesApiError extends Error {
 export interface SalesClientOptions {
   baseUrl?: string;
   getAccessToken: () => string | null;
+  isCookieSession?: () => boolean;
   fetchImpl?: typeof fetch;
 }
 
@@ -67,12 +68,12 @@ export function createSalesApiClient(options: SalesClientOptions) {
     acceptedErrorStatuses: number[] = []
   ): Promise<T> {
     const token = options.getAccessToken()?.trim();
-    if (!token) {
+    if (!token && !options.isCookieSession?.()) {
       throw new SalesApiError("Authentication required. Please enter a bearer token.", 401);
     }
 
     const headers = new Headers(init.headers);
-    headers.set("Authorization", `Bearer ${token}`);
+    if (token) headers.set("Authorization", `Bearer ${token}`);
     if (init.body !== undefined && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
@@ -80,7 +81,7 @@ export function createSalesApiClient(options: SalesClientOptions) {
     const response = await fetchImpl(`${baseUrl}${path}`, {
       ...init,
       headers,
-      credentials: "omit",
+      credentials: options.isCookieSession?.() ? "include" : "omit",
     });
 
     const data = await parseJsonSafe(response);

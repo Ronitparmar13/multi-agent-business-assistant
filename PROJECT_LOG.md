@@ -258,3 +258,39 @@ Build directly on top of `feature/router-hardening` (`7044abb`) to complete the 
 - Playwright is not installed locally (`NO_PLAYWRIGHT`); authenticated interactive browser journeys (login with real admin JWT -> clicking every QA tab) should be run in-browser with a valid IdP/dev admin JWT once configured.
 - Persistent cross-session conversation memory, streaming chat responses, and persistent human-handoff queue UI remain separate future milestones.
 - `/usr/local/bin/gh` fails on this Mac (`bad CPU type in executable: gh`), so the PR targeting `develop` must be opened via the GitHub compare URL.
+
+---
+
+## Google OAuth 2.0 / OIDC, Handoff Queue, KB Manager, SSE Streaming & 100-Q Router Eval (`feature/final-oauth-and-platform`, 2026-12-29)
+
+### Objective
+Finalize WeIntern Team 2's Multi-Agent AI Business Assistant against the official Team 02 project proposal (PDF pp. 6–8, 24), replacing manual Bearer JWT paste with Google OAuth 2.0 / OIDC (PKCE + `HttpOnly` sessions) while preserving backward-compatible Bearer JWT verification for API tests and CI.
+
+### Key Deliverables Implemented
+1. **Database Migration `20251229_0006` (revises `20251221_0005`):**
+   - Added `users`, `workspaces`, `workspace_memberships`, `oauth_states`, `user_sessions`, `handoffs`, and `knowledge_docs` tables (SQLite + PostgreSQL compatible).
+2. **Google OAuth 2.0 / OIDC & Dual Auth (`backend/app/core/oauth.py`, `backend/app/api/routes/auth.py`, `backend/app/api/dependencies.py`):**
+   - Authorization Code + PKCE (`S256`), hashed single-use DB-backed CSRF `state`, OIDC `nonce`, Google JWKS RS256 ID token verification, `email_verified=true` requirement, personal workspace provisioning (`owner`, `sales_rep`), strict `OAUTH_ADMIN_EMAILS` allowlist (`admin` + `OAUTH_ADMIN_DEFAULT_WORKSPACE_ID`), opaque SHA-256-hashed `HttpOnly; SameSite=Lax` sessions, workspace switching, and logout revocation. Zero new Python/npm dependencies required (`httpx`, `pyjwt`, `cryptography`, `pymupdf` already installed).
+3. **Human Hand-off Queue (`backend/app/api/routes/handoffs.py`, `HandoffQueueTab.tsx`):**
+   - Automatic `HandoffTicket` persistence on `handoff_required=True` (fixed uncommitted SQLite write-lock after `db.flush()` in `_persist_post_run`!) plus manual Chat **Talk to human** escalation and Admin/Owner `open` -> `in_review` -> `resolved` | `dismissed` queue management.
+4. **Admin Knowledge Base Manager (`backend/app/services/kb_service.py`, `backend/app/api/routes/kb.py`, `KnowledgeBaseTab.tsx`):**
+   - PDF magic-byte validation, encrypted/empty PDF rejection, `pymupdf` extraction, ChromaDB chunking/upsert sharing the lazy lock in `retriever.py`, bundled PDF deletion protection, and full cleanup on uploaded PDF delete.
+5. **SSE Streaming Chat, Safe Markdown & Inline Upload (`backend/app/api/routes/chat.py`, `ChatWorkspace.tsx`, `SafeMarkdown.tsx`):**
+   - `POST /api/v1/chat/stream` emits live `status` (`routing` -> `dispatching`), `agent_result` / `handoff`, `error`, and `done` events. Added XSS-safe inline Markdown rendering (`**bold**`, code, lists) and inline CSV/XLSX upload in Chat.
+6. **100-Query Labelled Router Evaluation (`evaluation/datasets/router_eval_v1.jsonl`, `backend/evaluation/router_agent/eval_router.py`):**
+   - Live NVIDIA prompt `1.1.0` run saved to `evaluation/results/20261229T144634Z_router_eval_live.{json,md}`: **97.00% accuracy (97/100)**, **Handoff Precision 93.75%**, **Handoff Recall 100.00%**, `p50=1175 ms`, `p95=5295 ms`.
+7. **Full-Stack Docker Deployment (`docker-compose.yml`, `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf`).**
+8. **Frontend Google OAuth Login & Security Preservation (`App.tsx`, `authApi.ts`, `platformApi.ts`):**
+   - Primary **Sign in with Google** button with honest unconfigured setup hint; optional dev Bearer JWT panel gated behind `VITE_ENABLE_DEV_TOKEN_LOGIN` (disabled in Docker prod builds); `credentials: "include"` used strictly in OAuth cookie-session mode (`credentials: "omit"` preserved for Bearer JWT mode!).
+
+### Verification Results
+- Backend `compileall` + full `pytest`: **915 passed, 2 failed in sandbox** (loopback SMTP `PermissionError`); re-running those 2 SMTP tests outside sandbox passed (**2 passed**), confirming **917/917 backend tests passing**.
+- `alembic upgrade head` on live PostgreSQL: **`20251229_0006 (head)`**.
+- Frontend: `npm run lint` (`0 errors, 0 warnings`), `npm run typecheck`, `npm test` (**9 files, 27 tests passed**), and `npm run build` all passed.
+- Live 100-query NVIDIA Router eval: **97.00% accuracy (97/100)**, **93.75% handoff precision**, **100.00% handoff recall**.
+- Live hot-reloaded backend checks: `/api/v1/auth/providers` returned `google.enabled=false` (with setup hint, zero secrets), `/api/v1/handoffs` = `401`, `/api/v1/admin/kb/documents` = `401`.
+
+### Remaining Notes
+- Configure `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `OAUTH_ADMIN_EMAILS` in `.env` (or secret manager) to activate live Google sign-in.
+- Reconcile Alembic heads and `retriever.py` / `chat.py` when merging Nayana's unmerged `origin/feature/router-agent` (`d175b70`) memory branch.
+- Playwright browser automation, deployed public staging URL, slide deck, and final team report remain submission tasks (PDF p. 24).
