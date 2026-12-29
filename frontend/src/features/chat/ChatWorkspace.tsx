@@ -243,17 +243,29 @@ export function ChatWorkspace({
     setConversationId(makeConversationId());
   }
 
+  const lastAssistantAgent = [...entries].reverse().find((e) => e.result)?.result?.selected_agent ?? null;
+  const activeNode = sending
+    ? streamStage?.toLowerCase().includes("support")
+      ? "support"
+      : streamStage?.toLowerCase().includes("sales")
+        ? "sales"
+        : streamStage?.toLowerCase().includes("analytics")
+          ? "analytics"
+          : streamStage?.toLowerCase().includes("hand-off")
+            ? "unknown"
+            : "router"
+    : lastAssistantAgent;
+
   return (
     <section className="card chat-shell" aria-labelledby="chat-heading">
-      <div className="row space-between" style={{ marginBlockEnd: "0.75rem" }}>
+      <div className="row space-between" style={{ marginBlockEnd: "0.25rem" }}>
         <div>
           <h2 id="chat-heading" style={{ marginBlockEnd: "0.15rem" }}>
             Unified Router &amp; Assistant Chat
           </h2>
           <p className="muted" style={{ margin: 0 }}>
-            Streams routing stages via <span className="mono">POST /api/v1/chat/stream</span>{" "}
-            to Support RAG, Sales, Analytics, or the Human Hand-off Queue. Transcripts stay in
-            this browser session until Nayana&apos;s shared memory PR is merged.
+            Streams live dispatch stages via <span className="mono">POST /api/v1/chat/stream</span>{" "}
+            into Support RAG, Sales, Analytics, or the Human Hand-off Queue.
           </p>
         </div>
         <div className="row">
@@ -271,6 +283,38 @@ export function ChatWorkspace({
             New conversation
           </button>
         </div>
+      </div>
+
+      <div className="dispatch-strip" aria-label="Live specialist dispatch state">
+        <span
+          className={`dispatch-node ${
+            activeNode === "router" || sending ? "dispatch-node-active-router" : ""
+          } ${sending && activeNode === "router" ? "dispatch-pulse" : ""}`}
+        >
+          Router
+        </span>
+        <span className="dispatch-arrow">→</span>
+        <span className={`dispatch-node ${activeNode === "support" ? "dispatch-node-active-support" : ""}`}>
+          <span className="spoke-dot dot-support" />
+          Support
+        </span>
+        <span className={`dispatch-node ${activeNode === "sales" ? "dispatch-node-active-sales" : ""}`}>
+          <span className="spoke-dot dot-sales" />
+          Sales
+        </span>
+        <span className={`dispatch-node ${activeNode === "analytics" ? "dispatch-node-active-analytics" : ""}`}>
+          <span className="spoke-dot dot-analytics" />
+          Analytics
+        </span>
+        <span className={`dispatch-node ${activeNode === "unknown" ? "dispatch-node-active-unknown" : ""}`}>
+          <span className="spoke-dot dot-handoff" />
+          Hand-off
+        </span>
+        {sending && streamStage && (
+          <span className="muted" style={{ marginInlineStart: "auto" }}>
+            {streamStage}
+          </span>
+        )}
       </div>
 
       <div className="chat-toolbar">
