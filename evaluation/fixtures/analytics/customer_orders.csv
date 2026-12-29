@@ -1,0 +1,13 @@
+order_id,order_date,customer_code,segment,product,payment_method,order_value,discount_pct
+CO-501,2026-01-09,CUST-01,Enterprise,NovaBook Pro 14,Invoice,15000,5
+CO-502,2026-01-18,CUST-02,SMB,NovaScreen 27,Card,3500,0
+CO-503,2026-02-02,CUST-03,Enterprise,NovaServer Mini,Wire,22000,8
+CO-504,2026-02-15,CUST-04,Consumer,NovaDock USB-C,Card,900,0
+CO-505,2026-03-01,CUST-01,Enterprise,NovaBook Pro 14,Invoice,18000,6
+CO-506,2026-03-11,CUST-05,SMB,NovaBook Air 13,Card,6600,2
+CO-507,2026-03-22,CUST-06,Enterprise,NovaScreen 27,Invoice,10500,4
+CO-508,2026-04-04,CUST-02,SMB,NovaDock USB-C,Card,1800,0
+CO-509,2026-04-19,CUST-07,Enterprise,NovaServer Mini,Wire,27500,10
+CO-510,2026-05-03,CUST-04,Consumer,NovaBook Air 13,Card,2200,0
+CO-511,2026-05-20,CUST-08,SMB,NovaScreen 27,Invoice,4900,3
+CO-512,2026-06-07,CUST-03,Enterprise,NovaBook Pro 14,Wire,24000,7

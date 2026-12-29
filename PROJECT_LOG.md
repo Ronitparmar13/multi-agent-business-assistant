@@ -222,3 +222,39 @@ Independently audit, fix, and thoroughly test Nayana's merged Router Agent integ
 - `POST /api/v1/chat/messages` does not yet have a dedicated `rate_limit_chat_per_window` configuration key.
 - Cold Support RAG load hit HuggingFace HEAD timeouts before falling back to cache (~2m42s) and emitted ChromaDB telemetry signature warnings.
 - Conversation memory and persistent human-handoff queue UI remain separate pending milestones.
+
+---
+
+## End-to-End Project Completion & Admin Testing/QA Platform (`feature/e2e-project-completion`, 2026-12-29)
+
+### Objective
+Build directly on top of `feature/router-hardening` (`7044abb`) to complete the integrated Multi-Agent AI Business Assistant: unified Router & Chat frontend, Admin-only Testing & QA Operations Console (backed by strict admin-gated diagnostics APIs), Support RAG lazy initialization & untrusted-context delimiting, durable Chat rate limiting, synthetic Analytics fixtures, safe macOS/Linux startup scripts, automated tests, and documentation.
+
+### Key Deliverables Implemented
+1. **Backend Integration & Hardening:**
+   - Added `get_current_principal()` in `backend/app/api/dependencies.py` (with `get_current_actor()` delegating cleanly to it).
+   - Added durable Chat rate limiting (`rate_limit_chat_per_window=60` in `backend/app/core/config.py`, wired via `_limit_chat` in `backend/app/api/routes/chat.py`, reusing `rate_limit_buckets` with no migration needed).
+   - Updated `backend/app/agents/support_agent/src/retriever.py` for lazy thread-safe ChromaDB initialization + read-only `get_knowledge_base_status()` (reports 6 PDFs, 96 indexed chunks without loading PyTorch/HuggingFace); updated `nodes.py` to skip LLM calls on empty retrieval and delimit `<UNTRUSTED_SUPPORT_DOCS>` / `<CUSTOMER_QUESTION>`.
+   - Added `backend/app/agents/analytics_agent/fixtures.py` containing 4 deterministic synthetic CSV datasets (`sales_demo.csv`, `monthly_revenue.csv`, `regional_performance.csv`, `customer_orders.csv`).
+   - Added Admin-only QA API (`backend/app/api/routes/admin_qa.py`, `backend/app/api/schemas/admin_qa.py`), registered in `backend/app/main.py`: `/principal`, `/status`, `/security-checks` (serialized with `asyncio.Lock`), `/sales/extract-preview` (zero DB writes), and `/synthetic-datasets`. Every route requires verified JWT + `admin` role (`HTTP 403` otherwise) and exposes zero secrets.
+2. **Frontend Workspaces (`frontend/src/`):**
+   - Added unified **Router & Chat** workspace (`types/chat.ts`, `services/chatApi.ts`, `features/chat/ChatWorkspace.tsx`) wired to `POST /api/v1/chat/messages` with optional Analytics dataset context, router vs specialist confidence display, citations, handoff banners, and session-only transcript note.
+   - Added admin-only **Testing & QA** console (`types/adminQa.ts`, `services/adminQaApi.ts`, `features/admin/`) with Overview, Router (15 scenarios), Support (8 questions), Sales (non-destructive preview + explicit `<dialog>` persist confirm), Analytics (synthetic fixture download/upload confirm, profile, 10 QA scenarios, charts, formula-safe CSV export, session-only cleanup), Security (principal + live `401` probes + backend suite), E2E Tests, and Execution History (JWT-redacted JSON + formula-safe CSV exports).
+   - Updated `frontend/src/App.tsx` (4-tab navigation with `Testing & QA` gated to `admin`), `frontend/src/styles.css`, and `frontend/index.html` `<title>`.
+3. **Scripts, Fixtures & Docs:**
+   - Added `scripts/start_dev.sh`, `scripts/stop_dev.sh` (POSIX-safe macOS/Linux, PID-tracked in gitignored `.run/`), `scripts/generate_test_fixtures.py`, and regenerated `evaluation/fixtures/analytics/*.csv`.
+   - Added `LOCAL_DEVELOPMENT.md`, `docs/architecture/testing_qa_console.md`; updated `README.md`, `PROJECT_ARCHITECTURE.md`, and `.gitignore`.
+
+### Verification Results
+- Backend `compileall` + full `pytest`: **912 passed, 2 failed inside sandbox** (loopback SMTP `PermissionError`); re-running those 2 SMTP tests outside sandbox passed (**2 passed**), confirming **914/914 backend tests passing**.
+- `alembic current` (live PostgreSQL): `20251221_0005 (head)`.
+- Docker staging stack: `maba-sales-postgres` (healthy, `127.0.0.1:5432`) and `maba-sales-mailpit` (healthy, `127.0.0.1:1025`, UI `http://127.0.0.1:8025` = `200`).
+- Live Support KB status check: 6 PDFs present, `chroma.sqlite3` present (1,130,496 bytes), **96 chunks indexed**.
+- Frontend: `npm run lint`, `npm run typecheck`, `npm test` (**7 files, 24 tests passed**), and `npm run build` all passed.
+- Live backend unauthenticated probes: `GET /api/v1/admin/qa/status` = `401`, `POST /api/v1/chat/messages` = `401`.
+- Live browser verification (`http://localhost:5173`): `/health/ready` via Vite proxy returned `200 OK` (`{"status":"ok","database":"ok"}`), title rendered as `Multi-Agent AI Business Assistant — WeIntern Team 2`, invalid JWT submission returned `401 Unauthorized` with alert banner `Invalid or expired authentication token.`, zero console errors.
+
+### Remaining Limitations
+- Playwright is not installed locally (`NO_PLAYWRIGHT`); authenticated interactive browser journeys (login with real admin JWT -> clicking every QA tab) should be run in-browser with a valid IdP/dev admin JWT once configured.
+- Persistent cross-session conversation memory, streaming chat responses, and persistent human-handoff queue UI remain separate future milestones.
+- `/usr/local/bin/gh` fails on this Mac (`bad CPU type in executable: gh`), so the PR targeting `develop` must be opened via the GitHub compare URL.

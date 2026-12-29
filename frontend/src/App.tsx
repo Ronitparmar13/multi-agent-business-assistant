@@ -1,12 +1,18 @@
 import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
 
+import { AdminQaWorkspace } from "./features/admin/AdminQaWorkspace";
 import { AnalyticsWorkspace } from "./features/analytics/AnalyticsWorkspace";
+import { ChatWorkspace } from "./features/chat/ChatWorkspace";
 import { SalesWorkspace } from "./features/leads/SalesWorkspace";
+import { createAdminQaApiClient } from "./services/adminQaApi";
 import { createAnalyticsApiClient } from "./services/analyticsApi";
+import { createChatApiClient } from "./services/chatApi";
 import { createSalesApiClient, SalesApiError } from "./services/salesApi";
 import type { PrincipalInfo } from "./types/sales";
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "";
+
+type WorkspaceKey = "sales" | "analytics" | "chat" | "qa";
 
 export function App() {
   // Token stays strictly in React memory (never localStorage or URL).
@@ -14,7 +20,7 @@ export function App() {
   const [tokenInput, setTokenInput] = useState("");
   const [showToken, setShowToken] = useState(false);
   const [principal, setPrincipal] = useState<PrincipalInfo | null>(null);
-  const [activeWorkspace, setActiveWorkspace] = useState<"sales" | "analytics">("sales");
+  const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceKey>("chat");
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -36,9 +42,33 @@ export function App() {
     []
   );
 
+  const chatClient = useMemo(
+    () =>
+      createChatApiClient({
+        baseUrl: API_BASE_URL,
+        getAccessToken: () => tokenRef.current,
+      }),
+    []
+  );
+
+  const adminQaClient = useMemo(
+    () =>
+      createAdminQaApiClient({
+        baseUrl: API_BASE_URL,
+        getAccessToken: () => tokenRef.current,
+      }),
+    []
+  );
+
+  const isAdmin = useMemo(
+    () => Boolean(principal?.roles.some((r) => r.toLowerCase() === "admin")),
+    [principal]
+  );
+
   const handleUnauthorized = useCallback(() => {
     tokenRef.current = null;
     setPrincipal(null);
+    setActiveWorkspace("chat");
     setAuthError("Your session token is missing, invalid, or expired. Sign in again.");
   }, []);
 
@@ -56,6 +86,9 @@ export function App() {
       const verified = await client.getPrincipal();
       setPrincipal(verified);
       setTokenInput("");
+      if (!verified.roles.some((r) => r.toLowerCase() === "admin")) {
+        setActiveWorkspace((prev) => (prev === "qa" ? "chat" : prev));
+      }
     } catch (err) {
       tokenRef.current = null;
       setPrincipal(null);
@@ -72,24 +105,38 @@ export function App() {
   function handleSignOut() {
     tokenRef.current = null;
     setPrincipal(null);
+    setActiveWorkspace("chat");
     setTokenInput("");
     setAuthError(null);
   }
+
+  const subtitle =
+    activeWorkspace === "sales"
+      ? "Sales Agent — lead scoring, review, and approved follow-up emails"
+      : activeWorkspace === "analytics"
+        ? "Analytics Agent — dataset profiling, safe code execution, and charts"
+        : activeWorkspace === "qa"
+          ? "Testing & QA — live diagnostics, playgrounds, and security checks (Admin)"
+          : "Router & Chat — unified entry point for Support RAG, Sales, and Analytics";
 
   return (
     <div className="app-shell">
       <header className="top-bar">
         <div className="brand">
           <h1>Multi-Agent Business Assistant</h1>
-          <p>
-            {activeWorkspace === "sales"
-              ? "Sales Agent — lead scoring, review, and approved follow-up emails"
-              : "Analytics Agent — dataset profiling, safe code execution, and charts"}
-          </p>
+          <p>{subtitle}</p>
         </div>
         {principal && (
           <div className="principal-bar">
             <nav className="workspace-switcher" aria-label="Workspace modules">
+              <button
+                type="button"
+                className={`switcher-btn ${activeWorkspace === "chat" ? "switcher-active" : ""}`}
+                onClick={() => setActiveWorkspace("chat")}
+                aria-pressed={activeWorkspace === "chat"}
+              >
+                Router &amp; Chat
+              </button>
               <button
                 type="button"
                 className={`switcher-btn ${activeWorkspace === "sales" ? "switcher-active" : ""}`}
@@ -106,6 +153,16 @@ export function App() {
               >
                 Analytics Agent
               </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  className={`switcher-btn ${activeWorkspace === "qa" ? "switcher-active" : ""}`}
+                  onClick={() => setActiveWorkspace("qa")}
+                  aria-pressed={activeWorkspace === "qa"}
+                >
+                  Testing &amp; QA
+                </button>
+              )}
             </nav>
             <span className="muted">
               <strong style={{ color: "var(--ink-primary)" }}>{principal.actor_id}</strong> ·
@@ -166,15 +223,29 @@ export function App() {
               </button>
             </form>
           </section>
+        ) : activeWorkspace === "qa" && isAdmin ? (
+          <AdminQaWorkspace
+            adminClient={adminQaClient}
+            chatClient={chatClient}
+            salesClient={client}
+            analyticsClient={analyticsClient}
+            onUnauthorized={handleUnauthorized}
+          />
         ) : activeWorkspace === "analytics" ? (
           <AnalyticsWorkspace
             client={analyticsClient}
             onUnauthorized={handleUnauthorized}
           />
-        ) : (
+        ) : activeWorkspace === "sales" ? (
           <SalesWorkspace
             client={client}
             principal={principal}
+            onUnauthorized={handleUnauthorized}
+          />
+        ) : (
+          <ChatWorkspace
+            chatClient={chatClient}
+            analyticsClient={analyticsClient}
             onUnauthorized={handleUnauthorized}
           />
         )}

@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.routes.admin_qa import router as admin_qa_router
 from app.api.routes.analytics import router as analytics_router
 from app.api.routes.sales import router as sales_router
 from app.api.routes.chat import router as chat_router
@@ -192,6 +193,7 @@ def create_app(
     app.include_router(sales_router)
     app.include_router(analytics_router)
     app.include_router(chat_router)
+    app.include_router(admin_qa_router)
     return app
 
 

@@ -282,3 +282,17 @@ The main Router (`PR #5` / `84389d2`) and its hardening pass (`feature/router-ha
 - **Support RAG wrapper:** `backend/app/agents/support_agent/adapter.py` adapts the Support nodes to `async def run_agent(request: AgentRequest) -> AgentResult`.
 - **Detailed docs:** see [docs/architecture/router_agent.md](docs/architecture/router_agent.md).
 - **Still Planned (overall platform):** dedicated chat rate-limit setting, conversation memory subsystem, streaming chat UI, and persistent human-handoff queue UI.
+
+---
+
+## 13. Addendum — Unified Chat & Admin Testing / QA Platform (`feature/e2e-project-completion`)
+
+Built directly on top of `feature/router-hardening` (`7044abb`):
+
+- **Durable Chat rate limiting (`backend/app/core/config.py`, `backend/app/api/routes/chat.py`):** `POST /api/v1/chat/messages` now enforces `rate_limit_chat_per_window` (default `60`) using the existing `rate_limit_buckets` table (no schema migration required).
+- **Support RAG resilience (`backend/app/agents/support_agent/src/retriever.py`, `nodes.py`):** Lazy ChromaDB/embedding initialization prevents import-time stalls and missing-index crashes; adds read-only `get_knowledge_base_status()` (reports `6` PDFs and `96` indexed chunks without loading PyTorch); wraps retrieved context in `<UNTRUSTED_SUPPORT_DOCS>` and skips LLM calls when retrieval is empty.
+- **Admin-only QA Diagnostics API (`backend/app/api/routes/admin_qa.py`, `backend/app/api/schemas/admin_qa.py`):** Every endpoint enforces verified JWT + `admin` role (`HTTP 403` otherwise): `/principal`, `/status`, `/security-checks`, `/sales/extract-preview`, and `/synthetic-datasets` (backed by canonical `backend/app/agents/analytics_agent/fixtures.py`).
+- **Frontend (`frontend/src/App.tsx`, `features/chat/`, `features/admin/`):** Added **Router & Chat** workspace (session-only transcript, dataset selector, confidence breakdown, citations, metadata) and admin-only **Testing & QA** console (Overview, Router 15-scenario playground, Support, Sales non-destructive preview + explicit confirm dialog, Analytics synthetic fixture runner + session-scoped cleanup, Security regression + live `401` probes, E2E smoke suite, Execution History with JWT-redacted JSON/formula-safe CSV export).
+- **Local dev & fixtures (`scripts/`, `evaluation/fixtures/analytics/`, `LOCAL_DEVELOPMENT.md`):** Safe macOS/Linux `start_dev.sh` and `stop_dev.sh` plus deterministic `generate_test_fixtures.py`.
+- **Detailed docs:** see [docs/architecture/testing_qa_console.md](docs/architecture/testing_qa_console.md) and [LOCAL_DEVELOPMENT.md](LOCAL_DEVELOPMENT.md).
+- **Still Planned (overall platform):** persistent cross-session conversation memory, streaming chat responses, persistent human-handoff queue UI, and Playwright browser automation package.

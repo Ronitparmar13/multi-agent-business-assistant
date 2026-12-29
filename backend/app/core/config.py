@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     rate_limit_email_send_per_window: int = Field(default=10, ge=1, le=10000)
     rate_limit_analytics_upload_per_window: int = Field(default=15, ge=1, le=10000)
     rate_limit_analytics_query_per_window: int = Field(default=40, ge=1, le=10000)
+    rate_limit_chat_per_window: int = Field(default=60, ge=1, le=10000)
 
     # Analytics Agent upload, dimension, output, and sandbox limits.
     analytics_storage_dir: str = Field(

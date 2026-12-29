@@ -18,6 +18,7 @@ from app.api.dependencies import (
     get_current_actor,
     get_request_id,
     get_runtime_settings,
+    make_rate_limit_checker,
 )
 from app.api.schemas.chat import ChatMessageRequest
 from app.core.config import Settings
@@ -29,6 +30,11 @@ from app.schemas.agent import AgentRequest, AgentResult
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
+
+_limit_chat = make_rate_limit_checker(
+    action="chat_message",
+    limit_attr="rate_limit_chat_per_window",
+)
 
 
 @router.post(
@@ -44,6 +50,7 @@ async def send_chat_message(
     analytics_llm_fn: Any = Depends(get_analytics_llm_fn),
     storage_dir: Path | None = Depends(get_analytics_storage_dir),
     request_id: str | None = Depends(get_request_id),
+    _rate_limit: None = Depends(_limit_chat),
 ) -> AgentResult:
     """Authenticate, construct a trusted request, and invoke the orchestrator."""
     metadata: dict[str, Any] = {}

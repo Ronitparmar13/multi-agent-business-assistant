@@ -23,6 +23,7 @@ from app.core.auth import (
     AuthenticationConfigurationError,
     AuthenticationError,
     TokenVerifier,
+    VerifiedPrincipal,
     build_default_token_verifier,
 )
 from app.core.config import Settings, get_settings
@@ -84,11 +85,11 @@ def get_request_id(request: Request) -> str | None:
     return getattr(request.state, "request_id", None)
 
 
-def get_current_actor(
+def get_current_principal(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
     verifier: TokenVerifier = Depends(get_token_verifier),
-) -> ActorContext:
-    """Verify Authorization Bearer JWT and return a trusted ``ActorContext``.
+) -> VerifiedPrincipal:
+    """Verify Authorization Bearer JWT and return ``VerifiedPrincipal``.
 
     Fails closed with HTTP 401 on missing/malformed/invalid tokens and HTTP 503
     when server-side JWT verification is unconfigured.
@@ -104,7 +105,7 @@ def get_current_actor(
             headers={"WWW-Authenticate": "Bearer"},
         )
     try:
-        principal = verifier.verify_bearer_token(credentials.credentials)
+        return verifier.verify_bearer_token(credentials.credentials)
     except AuthenticationConfigurationError:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -116,6 +117,12 @@ def get_current_actor(
             detail="Invalid or expired authentication token.",
             headers={"WWW-Authenticate": "Bearer"},
         ) from None
+
+
+def get_current_actor(
+    principal: VerifiedPrincipal = Depends(get_current_principal),
+) -> ActorContext:
+    """Construct a trusted server-side ``ActorContext`` from a verified JWT."""
     return principal.to_actor_context()
 
 
