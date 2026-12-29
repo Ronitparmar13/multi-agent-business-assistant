@@ -14,14 +14,13 @@ import {
 } from "./services/authApi";
 import { createChatApiClient } from "./services/chatApi";
 import { createPlatformApiClient } from "./services/platformApi";
-import { createSalesApiClient, SalesApiError } from "./services/salesApi";
+import { createSalesApiClient } from "./services/salesApi";
 import type { PrincipalInfo } from "./types/sales";
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "";
-const DEV_TOKEN_ENABLED =
-  (import.meta.env.VITE_ENABLE_DEV_TOKEN_LOGIN as string | undefined) !== "false";
 
 type WorkspaceKey = "sales" | "analytics" | "chat" | "qa";
+type AuthMode = "login" | "register";
 
 function BrandMark() {
   return (
@@ -109,16 +108,18 @@ const VIEW_META: Record<WorkspaceKey, { title: string; subtitle: string }> = {
 };
 
 export function App() {
-  // Bearer token fallback stays strictly in React memory (never localStorage or URL).
-  // Google OAuth uses a server-side HttpOnly session cookie (maba_session).
-  const tokenRef = useRef<string | null>(null);
+  // Authentication uses server-side HttpOnly session cookies (maba_session).
+  // No tokens are ever stored in browser JS, localStorage, or URLs.
   const cookieSessionRef = useRef<boolean>(false);
 
-  const [tokenInput, setTokenInput] = useState("");
-  const [showToken, setShowToken] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+
   const [principal, setPrincipal] = useState<PrincipalInfo | null>(null);
   const [displayName, setDisplayName] = useState<string | null>(null);
-  const [authSource, setAuthSource] = useState<string>("unspecified");
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
   const [providers, setProviders] = useState<AuthProvidersResponse | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
@@ -132,7 +133,7 @@ export function App() {
     () =>
       createSalesApiClient({
         baseUrl: API_BASE_URL,
-        getAccessToken: () => tokenRef.current,
+        getAccessToken: () => null,
         isCookieSession: () => cookieSessionRef.current,
       }),
     []
@@ -142,7 +143,7 @@ export function App() {
     () =>
       createAnalyticsApiClient({
         baseUrl: API_BASE_URL,
-        getAccessToken: () => tokenRef.current,
+        getAccessToken: () => null,
         isCookieSession: () => cookieSessionRef.current,
       }),
     []
@@ -152,7 +153,7 @@ export function App() {
     () =>
       createChatApiClient({
         baseUrl: API_BASE_URL,
-        getAccessToken: () => tokenRef.current,
+        getAccessToken: () => null,
         isCookieSession: () => cookieSessionRef.current,
       }),
     []
@@ -162,7 +163,7 @@ export function App() {
     () =>
       createAdminQaApiClient({
         baseUrl: API_BASE_URL,
-        getAccessToken: () => tokenRef.current,
+        getAccessToken: () => null,
         isCookieSession: () => cookieSessionRef.current,
       }),
     []
@@ -172,7 +173,7 @@ export function App() {
     () =>
       createPlatformApiClient({
         baseUrl: API_BASE_URL,
-        getAccessToken: () => tokenRef.current,
+        getAccessToken: () => null,
         isCookieSession: () => cookieSessionRef.current,
       }),
     []
@@ -180,6 +181,7 @@ export function App() {
 
   const applyMe = useCallback((me: AuthMeResponse | null) => {
     if (!me) return;
+    cookieSessionRef.current = true;
     setPrincipal({
       actor_id: me.actor_id,
       workspace_id: me.workspace_id,
@@ -189,7 +191,6 @@ export function App() {
       can_approve_and_send: me.can_approve_and_send,
     });
     setDisplayName(me.display_name || me.actor_id);
-    setAuthSource(me.auth_source);
     setWorkspaces(me.workspaces);
     if (!me.roles.some((r) => r.toLowerCase() === "admin")) {
       setActiveWorkspace((prev) => (prev === "qa" ? "chat" : prev));
@@ -201,7 +202,7 @@ export function App() {
     const params = new URLSearchParams(window.location.search);
     const errCode = params.get("auth_error");
     if (errCode) {
-      setAuthError(`Google sign-in could not be completed (${errCode}). Please try again.`);
+      setAuthError(`Sign-in could not be completed (${errCode}). Please try again.`);
       params.delete("auth_error");
       const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`;
       window.history.replaceState({}, "", cleanUrl);
@@ -212,7 +213,6 @@ export function App() {
         if (!active) return;
         if (provRes.status === "fulfilled") setProviders(provRes.value);
         if (meRes.status === "fulfilled" && meRes.value) {
-          cookieSessionRef.current = meRes.value.auth_source === "oauth_session";
           applyMe(meRes.value);
         }
         setCheckingSession(false);
@@ -229,44 +229,43 @@ export function App() {
   );
 
   const handleUnauthorized = useCallback(() => {
-    tokenRef.current = null;
     cookieSessionRef.current = false;
     setPrincipal(null);
     setDisplayName(null);
     setWorkspaces([]);
     setActiveWorkspace("chat");
-    setAuthError("Your session is missing, invalid, or expired. Sign in again.");
+    setAuthError("Your session has expired. Please sign in again.");
   }, []);
 
-  async function handleConnect(event: FormEvent) {
+  async function handleEmailSubmit(event: FormEvent) {
     event.preventDefault();
-    const cleaned = tokenInput.trim();
-    if (!cleaned) {
-      setAuthError("Please paste a valid bearer JWT issued by your identity provider.");
-      return;
-    }
     setAuthLoading(true);
     setAuthError(null);
-    tokenRef.current = cleaned;
-    cookieSessionRef.current = false;
     try {
-      const verified = await client.getPrincipal();
-      setPrincipal(verified);
-      setDisplayName(verified.actor_id);
-      setAuthSource("jwt");
-      setWorkspaces([]);
-      setTokenInput("");
-      if (!verified.roles.some((r) => r.toLowerCase() === "admin")) {
-        setActiveWorkspace((prev) => (prev === "qa" ? "chat" : prev));
-      }
-    } catch (err) {
-      tokenRef.current = null;
-      setPrincipal(null);
-      if (err instanceof SalesApiError) {
-        setAuthError(err.message);
+      if (authMode === "register") {
+        await authClient.register({
+          email: email.trim(),
+          password,
+          display_name: fullName.trim(),
+        });
       } else {
-        setAuthError("Unable to reach authentication endpoint.");
+        await authClient.login({
+          email: email.trim(),
+          password,
+        });
       }
+      const me = await authClient.getMe();
+      if (!me) {
+        setAuthError("Session cookie could not be verified. Please try again.");
+        return;
+      }
+      applyMe(me);
+      setPassword("");
+      setFullName("");
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : "Authentication failed. Please try again."
+      );
     } finally {
       setAuthLoading(false);
     }
@@ -283,20 +282,17 @@ export function App() {
   }
 
   async function handleSignOut() {
-    if (cookieSessionRef.current) {
-      try {
-        await authClient.logout();
-      } catch {
-        // Proceed clearing client state regardless.
-      }
+    try {
+      await authClient.logout();
+    } catch {
+      // Clear local UI state regardless.
     }
-    tokenRef.current = null;
     cookieSessionRef.current = false;
     setPrincipal(null);
     setDisplayName(null);
     setWorkspaces([]);
     setActiveWorkspace("chat");
-    setTokenInput("");
+    setPassword("");
     setAuthError(null);
   }
 
@@ -375,18 +371,48 @@ export function App() {
           <div className="auth-footer-meta">
             <span>WeIntern Team 2</span>
             <span>PostgreSQL · FastAPI · React</span>
-            <span>PKCE OAuth 2.0 &amp; RBAC</span>
+            <span>HttpOnly Sessions &amp; RBAC</span>
           </div>
         </aside>
 
         <main className="auth-form-pane">
           <section className="auth-card stack" aria-labelledby="signin-heading">
             <div>
-              <h2 id="signin-heading">Sign in to your workspace</h2>
+              <h2 id="signin-heading">
+                {authMode === "login" ? "Sign in to your workspace" : "Create your account"}
+              </h2>
               <p className="muted" style={{ marginBlockEnd: 0 }}>
-                Authenticate with Google OAuth 2.0 / OIDC (PKCE + HttpOnly session) so
-                workspace isolation and role permissions are enforced server-side.
+                {authMode === "login"
+                  ? "Enter your email and password to access your isolated workspace."
+                  : "Register with your email to create an isolated personal workspace."}
               </p>
+            </div>
+
+            <div className="auth-mode-tabs" role="tablist" aria-label="Authentication mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authMode === "login"}
+                className={`auth-mode-tab ${authMode === "login" ? "auth-mode-active" : ""}`}
+                onClick={() => {
+                  setAuthMode("login");
+                  setAuthError(null);
+                }}
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authMode === "register"}
+                className={`auth-mode-tab ${authMode === "register" ? "auth-mode-active" : ""}`}
+                onClick={() => {
+                  setAuthMode("register");
+                  setAuthError(null);
+                }}
+              >
+                Create account
+              </button>
             </div>
 
             {authError && (
@@ -395,72 +421,106 @@ export function App() {
               </div>
             )}
 
-            {googleLoginHref ? (
-              <a href={googleLoginHref} className="google-btn">
-                <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M23.5 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.45a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.82Z"
+            <form onSubmit={handleEmailSubmit}>
+              {authMode === "register" && (
+                <div className="field">
+                  <label htmlFor="auth-name-input">Full name</label>
+                  <input
+                    id="auth-name-input"
+                    name="display_name"
+                    type="text"
+                    autoComplete="name"
+                    placeholder="Priya Shah"
+                    required
+                    value={fullName}
+                    onChange={(event) => setFullName(event.target.value)}
                   />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.11A12 12 0 0 0 12 24Z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.28 14.29a7.17 7.17 0 0 1 0-4.58V6.6H1.28a12 12 0 0 0 0 10.8l4-3.11Z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.43-3.43C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.6l4 3.11c.95-2.84 3.6-4.95 6.72-4.95Z"
-                  />
-                </svg>
-                Sign in with Google
-              </a>
-            ) : (
-              <div className="banner banner-warn">
-                Google OAuth is not configured yet.{" "}
-                {providers?.google.setup_hint ??
-                  "Set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET in .env to enable Google sign-in."}
-              </div>
-            )}
+                </div>
+              )}
 
-            {DEV_TOKEN_ENABLED && (
-              <details className="provenance-details" open={!googleLoginHref}>
-                <summary>Developer Bearer JWT Login (local testing / CI)</summary>
-                <form onSubmit={handleConnect} style={{ marginBlockStart: "0.75rem" }}>
-                  <div className="field">
-                    <label htmlFor="bearer-token-input">
-                      Access token (JWT) <span aria-hidden="true">*</span>
-                    </label>
-                    <div className="token-row">
-                      <input
-                        id="bearer-token-input"
-                        name="access_token"
-                        type={showToken ? "text" : "password"}
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        required
-                        value={tokenInput}
-                        onChange={(event) => setTokenInput(event.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="btn-outline"
-                        aria-pressed={showToken}
-                        onClick={() => setShowToken((prev) => !prev)}
-                      >
-                        {showToken ? "Hide" : "Show"}
-                      </button>
-                    </div>
-                  </div>
-                  <button type="submit" className="btn-primary" disabled={authLoading} style={{ width: "100%" }}>
-                    {authLoading ? "Verifying token..." : "Verify & enter workspace"}
+              <div className="field">
+                <label htmlFor="auth-email-input">Email address</label>
+                <input
+                  id="auth-email-input"
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@company.com"
+                  required
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="auth-password-input">
+                  Password {authMode === "register" ? "(min 8 characters)" : ""}
+                </label>
+                <div className="token-row">
+                  <input
+                    id="auth-password-input"
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete={authMode === "login" ? "current-password" : "new-password"}
+                    minLength={authMode === "register" ? 8 : 1}
+                    required
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    aria-pressed={showPassword}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                  >
+                    {showPassword ? "Hide" : "Show"}
                   </button>
-                </form>
-              </details>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={authLoading}
+                style={{ width: "100%", minHeight: "44px" }}
+              >
+                {authLoading
+                  ? authMode === "login"
+                    ? "Signing in..."
+                    : "Creating account..."
+                  : authMode === "login"
+                    ? "Sign in"
+                    : "Create account & enter workspace"}
+              </button>
+            </form>
+
+            {googleLoginHref && (
+              <>
+                <div className="auth-divider">
+                  <span>or</span>
+                </div>
+                <a href={googleLoginHref} className="google-btn">
+                  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.5 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.45a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.82Z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.11A12 12 0 0 0 12 24Z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.29a7.17 7.17 0 0 1 0-4.58V6.6H1.28a12 12 0 0 0 0 10.8l4-3.11Z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.43-3.43C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.6l4 3.11c.95-2.84 3.6-4.95 6.72-4.95Z"
+                    />
+                  </svg>
+                  Continue with Google
+                </a>
+              </>
             )}
           </section>
         </main>
@@ -522,9 +582,7 @@ export function App() {
                 ))}
               </select>
             ) : (
-              <span className="rail-user-meta" title={`Auth via ${authSource}`}>
-                {principal.workspace_id}
-              </span>
+              <span className="rail-user-meta">{principal.workspace_id}</span>
             )}
             <div className="rail-role-pills">
               {principal.roles.map((r) => (

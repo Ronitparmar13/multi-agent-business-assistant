@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+import re
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,17 +17,19 @@ from app.agents.sales_agent.auth import (
     HUMAN_APPROVAL_ALLOWED_ROLES,
 )
 from app.api.dependencies import get_current_principal, get_runtime_settings
-from app.core.auth import VerifiedPrincipal
+from app.core.auth import AuthenticationError, VerifiedPrincipal
 from app.core.config import Settings
 from app.core.oauth import (
     OAuthConfigurationError,
     OAuthFlowError,
+    authenticate_email_user_and_session,
     consume_oauth_state,
     create_google_authorization_url,
     exchange_google_code,
     is_google_oauth_configured,
     list_user_workspaces,
     provision_google_user_and_session,
+    register_email_user_and_session,
     revoke_session,
     switch_session_workspace,
     verify_google_id_token,
@@ -39,10 +42,64 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
 class SwitchWorkspaceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     workspace_id: str = Field(..., min_length=1, max_length=64)
+
+
+class EmailRegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(..., min_length=3, max_length=320)
+    password: str = Field(..., min_length=8, max_length=128)
+    display_name: str = Field(..., min_length=1, max_length=255)
+
+    @field_validator("email")
+    @classmethod
+    def valid_email(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if not _EMAIL_RE.fullmatch(cleaned):
+            raise ValueError("Please enter a valid email address.")
+        return cleaned
+
+    @field_validator("display_name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Display name is required.")
+        return cleaned
+
+
+class EmailLoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(..., min_length=3, max_length=320)
+    password: str = Field(..., min_length=1, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def valid_email(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if not _EMAIL_RE.fullmatch(cleaned):
+            raise ValueError("Please enter a valid email address.")
+        return cleaned
+
+
+def _set_session_cookie(response: Response, settings: Settings, raw_token: str) -> None:
+    response.set_cookie(
+        key=settings.oauth_session_cookie_name,
+        value=raw_token,
+        max_age=settings.oauth_session_ttl_hours * 3600,
+        httponly=True,
+        samesite="lax",
+        secure=settings.oauth_cookie_secure,
+        path="/",
+    )
 
 
 def _frontend_error_redirect(settings: Settings, code: str) -> RedirectResponse:
@@ -69,6 +126,9 @@ def get_auth_providers(
         )
     )
     return {
+        "email_password": {
+            "enabled": True,
+        },
         "google": {
             "enabled": google_ready,
             "login_url": "/api/v1/auth/login/google" if google_ready else None,
@@ -81,6 +141,67 @@ def get_auth_providers(
         "bearer_jwt": {
             "enabled": jwt_ready,
         },
+    }
+
+
+@router.post("/register", status_code=status.HTTP_201_CREATED)
+def register_with_email(
+    payload: EmailRegisterRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_runtime_settings),
+) -> dict:
+    """Create a new email/password account with an isolated personal workspace."""
+    try:
+        user, workspace_id, raw_session_token = register_email_user_and_session(
+            db,
+            email=payload.email,
+            password=payload.password,
+            display_name=payload.display_name,
+            settings=settings,
+        )
+    except OAuthFlowError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from None
+    _set_session_cookie(response, settings, raw_session_token)
+    return {
+        "actor_id": user.email,
+        "display_name": user.display_name,
+        "workspace_id": workspace_id,
+        "auth_source": "oauth_session",
+    }
+
+
+@router.post("/login")
+def login_with_email(
+    payload: EmailLoginRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_runtime_settings),
+) -> dict:
+    """Sign in with email and password, setting an HttpOnly server-side session cookie."""
+    try:
+        user, workspace_id, raw_session_token = authenticate_email_user_and_session(
+            db,
+            email=payload.email,
+            password=payload.password,
+            settings=settings,
+        )
+    except AuthenticationError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(exc),
+        ) from None
+    _set_session_cookie(response, settings, raw_session_token)
+    return {
+        "actor_id": user.email,
+        "display_name": user.display_name,
+        "workspace_id": workspace_id,
+        "auth_source": "oauth_session",
     }
 
 
@@ -143,15 +264,7 @@ async def callback_google(
         state_row.redirect_after if state_row.redirect_after.startswith("/") else "/"
     )
     response = RedirectResponse(url=redirect_target, status_code=status.HTTP_302_FOUND)
-    response.set_cookie(
-        key=settings.oauth_session_cookie_name,
-        value=raw_session_token,
-        max_age=settings.oauth_session_ttl_hours * 3600,
-        httponly=True,
-        samesite="lax",
-        secure=settings.oauth_cookie_secure,
-        path="/",
-    )
+    _set_session_cookie(response, settings, raw_session_token)
     return response
 
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -484,3 +485,185 @@ def revoke_session(db: Session, raw_session_token: str) -> None:
     if session_row is not None and session_row.revoked_at is None:
         session_row.revoked_at = _utcnow()
         db.commit()
+
+
+# ---------------- Email + Password Authentication (scrypt) ----------------
+
+_SCRYPT_N = 16384
+_SCRYPT_R = 8
+_SCRYPT_P = 1
+_SCRYPT_DKLEN = 64
+
+
+def hash_password(password: str) -> str:
+    """Hash a plaintext password using stdlib scrypt with random 16-byte salt."""
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt,
+        n=_SCRYPT_N,
+        r=_SCRYPT_R,
+        p=_SCRYPT_P,
+        dklen=_SCRYPT_DKLEN,
+    )
+    return (
+        f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}$"
+        f"{base64.urlsafe_b64encode(salt).decode('ascii')}$"
+        f"{base64.urlsafe_b64encode(digest).decode('ascii')}"
+    )
+
+
+def verify_password(password: str, stored_hash: str | None) -> bool:
+    """Constant-time verification against a stored scrypt hash."""
+    if not stored_hash or not password:
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 6 or parts[0] != "scrypt":
+        return False
+    try:
+        n_val, r_val, p_val = int(parts[1]), int(parts[2]), int(parts[3])
+        salt = base64.urlsafe_b64decode(parts[4].encode("ascii"))
+        expected = base64.urlsafe_b64decode(parts[5].encode("ascii"))
+        actual = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=salt,
+            n=n_val,
+            r=r_val,
+            p=p_val,
+            dklen=len(expected),
+        )
+        return hmac.compare_digest(actual, expected)
+    except (ValueError, TypeError):
+        return False
+
+
+def _issue_session_for_user(
+    db: Session,
+    *,
+    user: User,
+    workspace_id: str,
+    settings: Settings,
+) -> str:
+    raw_session_token = secrets.token_urlsafe(32)
+    now = _utcnow()
+    expires_at = now + timedelta(hours=settings.oauth_session_ttl_hours)
+    db.add(
+        UserSession(
+            token_hash=sha256_hex(raw_session_token),
+            user_id=user.id,
+            workspace_id=workspace_id,
+            expires_at=expires_at,
+            last_seen_at=now,
+        )
+    )
+    db.commit()
+    return raw_session_token
+
+
+def register_email_user_and_session(
+    db: Session,
+    *,
+    email: str,
+    password: str,
+    display_name: str,
+    settings: Settings,
+) -> tuple[User, str, str]:
+    """Create a new email/password account with its own isolated personal workspace.
+
+    Security invariant: self-registered email accounts NEVER automatically receive
+    the ``admin`` role because email ownership has not yet been verified by an IdP.
+    """
+    normalized_email = email.strip().lower()
+    existing = db.execute(
+        select(User).where(User.email == normalized_email)
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise OAuthFlowError("An account with this email already exists. Please sign in.")
+
+    clean_name = (display_name or normalized_email.split("@")[0]).strip()[:255]
+    user = User(
+        id=str(uuid.uuid4()),
+        email=normalized_email,
+        email_verified=False,
+        display_name=clean_name,
+        avatar_url=None,
+        oauth_provider="email",
+        oauth_subject=normalized_email,
+        password_hash=hash_password(password),
+        is_active=True,
+    )
+    db.add(user)
+    db.flush()
+
+    personal_ws_id = f"ws-{user.id[:12]}"
+    personal_ws = Workspace(
+        id=personal_ws_id,
+        name=f"{clean_name}'s Workspace",
+        slug=personal_ws_id,
+        is_personal=True,
+        created_by_user_id=user.id,
+    )
+    db.add(personal_ws)
+    db.flush()
+
+    for role in ("owner", "sales_rep"):
+        _ensure_membership(db, user_id=user.id, workspace_id=personal_ws.id, role=role)
+
+    raw_session_token = _issue_session_for_user(
+        db, user=user, workspace_id=personal_ws.id, settings=settings
+    )
+    return user, personal_ws.id, raw_session_token
+
+
+def authenticate_email_user_and_session(
+    db: Session,
+    *,
+    email: str,
+    password: str,
+    settings: Settings,
+) -> tuple[User, str, str]:
+    """Verify email/password credentials and create an HttpOnly DB session."""
+    normalized_email = email.strip().lower()
+    user = db.execute(
+        select(User).where(User.email == normalized_email)
+    ).scalar_one_or_none()
+    if user is None or not user.password_hash:
+        raise AuthenticationError("Invalid email or password.")
+    if not user.is_active:
+        raise AuthenticationError("This account has been disabled.")
+    if not verify_password(password, user.password_hash):
+        raise AuthenticationError("Invalid email or password.")
+
+    memberships = db.execute(
+        select(WorkspaceMembership.workspace_id, WorkspaceMembership.role).where(
+            WorkspaceMembership.user_id == user.id
+        )
+    ).all()
+    if not memberships:
+        personal_ws_id = f"ws-{user.id[:12]}"
+        if db.get(Workspace, personal_ws_id) is None:
+            db.add(
+                Workspace(
+                    id=personal_ws_id,
+                    name=f"{user.display_name}'s Workspace",
+                    slug=personal_ws_id,
+                    is_personal=True,
+                    created_by_user_id=user.id,
+                )
+            )
+            db.flush()
+        _ensure_membership(db, user_id=user.id, workspace_id=personal_ws_id, role="owner")
+        active_ws = personal_ws_id
+    else:
+        default_admin_ws = settings.oauth_admin_default_workspace_id.strip()
+        ws_ids = [ws_id for ws_id, _role in memberships]
+        roles = {role.lower() for _ws_id, role in memberships}
+        if "admin" in roles and default_admin_ws and default_admin_ws in ws_ids:
+            active_ws = default_admin_ws
+        else:
+            active_ws = ws_ids[0]
+
+    raw_session_token = _issue_session_for_user(
+        db, user=user, workspace_id=active_ws, settings=settings
+    )
+    return user, active_ws, raw_session_token

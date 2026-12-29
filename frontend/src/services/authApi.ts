@@ -1,4 +1,7 @@
 export interface AuthProvidersResponse {
+  email_password?: {
+    enabled: boolean;
+  };
   google: {
     enabled: boolean;
     login_url: string | null;
@@ -30,6 +33,27 @@ export interface AuthMeResponse {
   can_approve_and_send: boolean;
 }
 
+export interface AuthSessionResult {
+  actor_id: string;
+  display_name: string;
+  workspace_id: string;
+  auth_source: string;
+}
+
+async function parseErrorDetail(resp: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await resp.json()) as Record<string, unknown>;
+    if (typeof data?.detail === "string") return data.detail;
+    if (Array.isArray(data?.errors) && data.errors.length > 0) {
+      const first = data.errors[0] as Record<string, unknown>;
+      if (typeof first?.msg === "string") return first.msg;
+    }
+  } catch {
+    // ignore JSON errors
+  }
+  return fallback;
+}
+
 export function createAuthApiClient(baseUrl = "", fetchImpl: typeof fetch = fetch) {
   const base = baseUrl.replace(/\/+$/, "");
 
@@ -44,13 +68,41 @@ export function createAuthApiClient(baseUrl = "", fetchImpl: typeof fetch = fetc
       return (await resp.json()) as AuthProvidersResponse;
     },
 
-    async getMe(bearerToken?: string | null): Promise<AuthMeResponse | null> {
-      const headers = new Headers();
-      if (bearerToken?.trim()) {
-        headers.set("Authorization", `Bearer ${bearerToken.trim()}`);
+    async register(payload: {
+      email: string;
+      password: string;
+      display_name: string;
+    }): Promise<AuthSessionResult> {
+      const resp = await fetchImpl(`${base}/api/v1/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        credentials: "include",
+      });
+      if (!resp.ok) {
+        throw new Error(await parseErrorDetail(resp, "Unable to create account."));
       }
+      return (await resp.json()) as AuthSessionResult;
+    },
+
+    async login(payload: {
+      email: string;
+      password: string;
+    }): Promise<AuthSessionResult> {
+      const resp = await fetchImpl(`${base}/api/v1/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        credentials: "include",
+      });
+      if (!resp.ok) {
+        throw new Error(await parseErrorDetail(resp, "Invalid email or password."));
+      }
+      return (await resp.json()) as AuthSessionResult;
+    },
+
+    async getMe(): Promise<AuthMeResponse | null> {
       const resp = await fetchImpl(`${base}/api/v1/auth/me`, {
-        headers,
         credentials: "include",
       });
       if (resp.status === 401) return null;
@@ -68,7 +120,7 @@ export function createAuthApiClient(baseUrl = "", fetchImpl: typeof fetch = fetc
         credentials: "include",
       });
       if (!resp.ok) {
-        throw new Error(`Unable to switch workspace (${resp.status}).`);
+        throw new Error(await parseErrorDetail(resp, "Unable to switch workspace."));
       }
       return (await resp.json()) as { workspace_id: string };
     },

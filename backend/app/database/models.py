@@ -476,6 +476,7 @@ class User(Base):
     avatar_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     oauth_provider: Mapped[str] = mapped_column(String(32), nullable=False)
     oauth_subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(String(512), nullable=True)
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

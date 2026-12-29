@@ -370,3 +370,89 @@ def test_sse_stream_auto_handoff_queue_and_kb_upload_lifecycle(
         user_handoffs = client.get("/api/v1/handoffs")
         assert user_handoffs.status_code == 200
         assert user_handoffs.json()["items"] == []
+
+
+def test_email_password_register_login_logout_security(platform_env) -> None:
+    app, settings, _, _ = platform_env
+    from sqlalchemy import select
+    from app.database.models import User
+
+    with TestClient(app) as client:
+        # Reject invalid email / short password.
+        assert (
+            client.post(
+                "/api/v1/auth/register",
+                json={"email": "not-an-email", "password": "Password123!", "display_name": "Bad"},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/auth/register",
+                json={"email": "short@example.com", "password": "123", "display_name": "Short"},
+            ).status_code
+            == 422
+        )
+
+        # Register normal user (even if email matches OAUTH_ADMIN_EMAILS, never auto-grants admin!).
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "boss@company.example",
+                "password": "StrongPassword!23",
+                "display_name": "Priya Shah",
+            },
+        )
+        assert reg.status_code == 201
+        assert settings.oauth_session_cookie_name in reg.cookies
+        assert "httponly" in reg.headers["set-cookie"].lower()
+        assert reg.json()["workspace_id"].startswith("ws-")
+
+        me = client.get("/api/v1/auth/me")
+        assert me.status_code == 200
+        assert me.json()["actor_id"] == "boss@company.example"
+        assert me.json()["display_name"] == "Priya Shah"
+        assert "admin" not in me.json()["roles"]
+        assert "owner" in me.json()["roles"]
+
+        # Duplicate registration denied.
+        dup = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "boss@company.example",
+                "password": "OtherPassword!23",
+                "display_name": "Dup",
+            },
+        )
+        assert dup.status_code == 409
+
+        # Logout revokes session.
+        assert client.post("/api/v1/auth/logout").status_code == 200
+        assert client.get("/api/v1/auth/me").status_code == 401
+
+        # Wrong password and unknown user return identical generic 401.
+        wrong_pw = client.post(
+            "/api/v1/auth/login",
+            json={"email": "boss@company.example", "password": "WrongPassword!"},
+        )
+        unknown_u = client.post(
+            "/api/v1/auth/login",
+            json={"email": "nobody@company.example", "password": "WrongPassword!"},
+        )
+        assert wrong_pw.status_code == 401
+        assert unknown_u.status_code == 401
+        assert wrong_pw.json()["detail"] == unknown_u.json()["detail"]
+
+        # Correct password succeeds and restores workspace.
+        ok = client.post(
+            "/api/v1/auth/login",
+            json={"email": "boss@company.example", "password": "StrongPassword!23"},
+        )
+        assert ok.status_code == 200
+        assert client.get("/api/v1/auth/me").status_code == 200
+
+    with get_session_factory()() as db:
+        u = db.execute(select(User).where(User.email == "boss@company.example")).scalar_one()
+        assert u.password_hash is not None
+        assert u.password_hash.startswith("scrypt$")
+        assert "StrongPassword!23" not in u.password_hash
