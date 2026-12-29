@@ -9,10 +9,16 @@ import {
 } from "react";
 
 import { SafeMarkdown } from "../../components/SafeMarkdown";
+import { AnalyticsResultsPanel } from "../analytics/AnalyticsResultsPanel";
 import { type AnalyticsApiClient } from "../../services/analyticsApi";
 import { ChatApiError, type ChatApiClient } from "../../services/chatApi";
 import type { PlatformApiClient } from "../../services/platformApi";
-import type { DatasetSummary } from "../../types/analytics";
+import type {
+  AnalyticsQueryResponse,
+  ChartSpec,
+  DatasetSummary,
+  ScalarValue,
+} from "../../types/analytics";
 import type { AgentResult, RoutingMetadata } from "../../types/chat";
 
 interface ChatWorkspaceProps {
@@ -67,6 +73,95 @@ function extractRouting(result: AgentResult): RoutingMetadata | null {
     handoff_required: Boolean(obj.handoff_required),
     reason: typeof obj.reason === "string" ? obj.reason : null,
   };
+}
+
+function extractAnalyticsResult(result: AgentResult): AnalyticsQueryResponse | null {
+  if (result.selected_agent !== "analytics") return null;
+  const raw = result.metadata?.result;
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.dataset_id !== "string" || typeof obj.status !== "string") return null;
+  return raw as AnalyticsQueryResponse;
+}
+
+/**
+ * Guarantee a real chart derived strictly from computed sandbox values whenever
+ * an analytical query succeeded with tabular or KPI numbers.
+ */
+function ensureAnalyticsChart(analytics: AnalyticsQueryResponse): AnalyticsQueryResponse {
+  if (analytics.chart || analytics.status !== "success") return analytics;
+
+  let fallbackChart: ChartSpec | null = null;
+  const table = analytics.table;
+  if (table && table.columns.length >= 2 && table.rows.length >= 1) {
+    const xCol = table.columns[0];
+    const yCol = table.columns.find((col) => {
+      if (col === xCol) return false;
+      return table.rows.some((row) => typeof row[col] === "number" && Number.isFinite(row[col]));
+    });
+    if (yCol) {
+      const slice = table.rows.slice(0, 30);
+      const xVals: ScalarValue[] = slice.map((r) => r[xCol] ?? "");
+      const yVals: (number | null)[] = slice.map((r) => {
+        const v = r[yCol];
+        return typeof v === "number" && Number.isFinite(v) ? v : null;
+      });
+      if (yVals.some((v) => v !== null)) {
+        fallbackChart = {
+          chart_type: "bar",
+          title: `${yCol.replaceAll("_", " ")} by ${xCol.replaceAll("_", " ")}`,
+          x_label: xCol,
+          y_label: yCol,
+          point_count: slice.length,
+          truncated: table.rows.length > 30,
+          traces: [
+            {
+              type: "bar",
+              mode: null,
+              name: yCol.replaceAll("_", " "),
+              x: xVals,
+              y: yVals,
+              labels: [],
+              values: [],
+              text: [],
+            },
+          ],
+          layout: {},
+        };
+      }
+    }
+  }
+
+  if (!fallbackChart && analytics.kpis.length >= 1) {
+    const numericKpis = analytics.kpis.filter(
+      (k) => typeof k.value === "number" && Number.isFinite(k.value)
+    );
+    if (numericKpis.length >= 1) {
+      fallbackChart = {
+        chart_type: "bar",
+        title: "Computed Metrics Overview",
+        x_label: "Metric",
+        y_label: "Value",
+        point_count: numericKpis.length,
+        truncated: false,
+        traces: [
+          {
+            type: "bar",
+            mode: null,
+            name: "Value",
+            x: numericKpis.map((k) => k.label),
+            y: numericKpis.map((k) => Number(k.value)),
+            labels: [],
+            values: [],
+            text: [],
+          },
+        ],
+        layout: {},
+      };
+    }
+  }
+
+  return fallbackChart ? { ...analytics, chart: fallbackChart } : analytics;
 }
 
 function makeConversationId(): string {
@@ -152,9 +247,10 @@ export function ChatWorkspace({
     }
   }
 
-  async function sendQuery(rawText: string) {
+  async function sendQuery(rawText: string, overrideDatasetId?: string) {
     const query = rawText.trim();
     if (!query || sending) return;
+    const effectiveDatasetId = overrideDatasetId ?? selectedDatasetId;
     setGlobalError(null);
     setNotice(null);
     setSending(true);
@@ -164,7 +260,7 @@ export function ChatWorkspace({
       role: "user",
       text: query,
       timestamp: new Date().toLocaleTimeString(),
-      datasetId: selectedDatasetId || undefined,
+      datasetId: effectiveDatasetId || undefined,
     };
     setEntries((prev) => [...prev, userEntry]);
     setInput("");
@@ -176,14 +272,14 @@ export function ChatWorkspace({
               {
                 query,
                 conversation_id: conversationId,
-                dataset_id: selectedDatasetId || undefined,
+                dataset_id: effectiveDatasetId || undefined,
               },
               (st) => setStreamStage(st.message)
             )
           : await chatClient.sendMessage({
               query,
               conversation_id: conversationId,
-              dataset_id: selectedDatasetId || undefined,
+              dataset_id: effectiveDatasetId || undefined,
             });
       setEntries((prev) => [
         ...prev,
@@ -402,11 +498,28 @@ export function ChatWorkspace({
 
             const result = entry.result;
             const routing = result ? extractRouting(result) : null;
+            const analyticsPayload = result ? extractAnalyticsResult(result) : null;
+            const dashboardResult = analyticsPayload
+              ? ensureAnalyticsChart(analyticsPayload)
+              : null;
+            const needsDatasetHint = Boolean(
+              result?.handoff_required &&
+                (result.handoff_reason ?? "").toLowerCase().includes("dataset")
+            );
+            const previousUserQuery =
+              needsDatasetHint
+                ? entries
+                    .slice(0, entries.findIndex((item) => item.id === entry.id))
+                    .reverse()
+                    .find((item) => item.role === "user")?.text
+                : undefined;
 
             return (
               <article
                 key={entry.id}
-                className={`chat-bubble chat-assistant ${entry.error ? "chat-error" : ""}`}
+                className={`chat-bubble chat-assistant ${
+                  dashboardResult ? "chat-bubble-wide" : ""
+                } ${entry.error ? "chat-error" : ""}`}
               >
                 <div className="chat-meta">
                   <strong>Assistant</strong>
@@ -446,7 +559,60 @@ export function ChatWorkspace({
                   </p>
                 )}
 
-                <SafeMarkdown text={entry.text} />
+                {dashboardResult ? (
+                  <div className="chat-dashboard-wrap">
+                    <AnalyticsResultsPanel
+                      result={dashboardResult}
+                      onExportCsv={async (queryId) => {
+                        const { blob, filename } = await analyticsClient.exportQueryCsv(
+                          dashboardResult.dataset_id,
+                          queryId
+                        );
+                        const url = URL.createObjectURL(blob);
+                        const anchor = document.createElement("a");
+                        anchor.href = url;
+                        anchor.download = filename;
+                        document.body.appendChild(anchor);
+                        anchor.click();
+                        anchor.remove();
+                        URL.revokeObjectURL(url);
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <SafeMarkdown text={entry.text} />
+                )}
+
+                {needsDatasetHint && (
+                  <div className="chip-row" style={{ marginBlockStart: "0.65rem" }}>
+                    {datasets.map((ds) => (
+                      <button
+                        key={`${entry.id}-${ds.id}`}
+                        type="button"
+                        className="chip-btn"
+                        disabled={sending}
+                        onClick={() => {
+                          setSelectedDatasetId(ds.id);
+                          if (previousUserQuery) {
+                            void sendQuery(previousUserQuery, ds.id);
+                          }
+                        }}
+                      >
+                        Run on {ds.original_filename}
+                      </button>
+                    ))}
+                    <label className="chip-btn" style={{ cursor: "pointer" }}>
+                      + Upload CSV/XLSX
+                      <input
+                        type="file"
+                        accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        disabled={uploadingFile || sending}
+                        onChange={(e) => void handleInlineDatasetUpload(e)}
+                        hidden
+                      />
+                    </label>
+                  </div>
+                )}
 
                 {result && result.citations.length > 0 && (
                   <details className="provenance-details">

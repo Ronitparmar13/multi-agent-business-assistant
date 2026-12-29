@@ -1128,6 +1128,15 @@ button:disabled {
   background: var(--bg-surface);
 }
 
+.chat-bubble-wide {
+  width: 100%;
+  max-width: 100%;
+}
+
+.chat-dashboard-wrap {
+  margin-block-start: 0.65rem;
+}
+
 .chat-error {
   border-color: var(--danger-border);
   background: var(--danger-soft);
