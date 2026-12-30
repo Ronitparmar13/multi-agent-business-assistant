@@ -11,7 +11,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.agents.sales_agent.auth import ActorContext
-from app.api.dependencies import get_current_actor
+from app.api.dependencies import get_current_actor, get_runtime_settings
+from app.core.config import Settings
+from app.core.oauth import resolve_inbox_workspace_id
 from app.database.models import HandoffStatus, HandoffTicket
 from app.database.session import get_db
 
@@ -98,11 +100,18 @@ def create_handoff_ticket_record(
 def create_handoff(
     payload: CreateHandoffRequest,
     actor: ActorContext = Depends(get_current_actor),
+    settings: Settings = Depends(get_runtime_settings),
     db: Session = Depends(get_db),
 ) -> dict:
+    inbox_ws = resolve_inbox_workspace_id(
+        db,
+        actor_workspace_id=actor.workspace_id,
+        actor_roles=actor.roles,
+        settings=settings,
+    )
     ticket = create_handoff_ticket_record(
         db,
-        workspace_id=actor.workspace_id,
+        workspace_id=inbox_ws,
         conversation_id=payload.conversation_id,
         user_id=actor.actor_id,
         selected_agent=payload.selected_agent,

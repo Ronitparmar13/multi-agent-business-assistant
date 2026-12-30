@@ -243,6 +243,28 @@ def test_chat_routes_sales_extraction_without_mutating_leads_table(
         ),
     )
     monkeypatch.setattr(
+        "app.orchestrator.sales_concierge._retrieve_catalog_chunks",
+        lambda query: [
+            {
+                "chunk_id": "pc-demo-1",
+                "source": "Product_Catalog.pdf",
+                "page": 2,
+                "content": "NovaTech Electronics sells smartphones, audio, wearables, and accessories.",
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        "app.orchestrator.sales_concierge.generate_response",
+        lambda messages: SimpleNamespace(
+            content=(
+                "Hi Maya Shah! Thank you for reaching out from BrightPath Logistics. "
+                "Our current catalog covers smartphones, audio, wearables, and accessories — "
+                "I'd be happy to connect you with a Sales Executive.\n\n"
+                "Source: Product_Catalog.pdf | Page: 2"
+            )
+        ),
+    )
+    monkeypatch.setattr(
         "app.agents.sales_agent.extraction.generate_response",
         lambda messages: SimpleNamespace(
             content=json.dumps(

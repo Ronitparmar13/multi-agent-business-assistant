@@ -19,12 +19,19 @@ export interface RoutingMetadata {
   reason?: string | null;
 }
 
+export interface ConversationTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
 export interface ChatMessageRequest {
   query: string;
   conversation_id?: string;
   message_id?: string;
   dataset_id?: string;
   sheet_name?: string;
+  history?: ConversationTurn[];
+  save_lead_on_contact?: boolean;
 }
 
 export interface AgentResult {

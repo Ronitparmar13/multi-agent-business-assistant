@@ -2,11 +2,11 @@ import type { ReactNode } from "react";
 
 /**
  * Minimal, XSS-safe Markdown renderer (zero dangerouslySetInnerHTML).
- * Supports **bold**, `inline code`, bullet lists, numbered lists, and paragraphs.
+ * Supports **bold**, *italic*, `inline code`, blockquotes, bullet/numbered lists, and paragraphs.
  */
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\s][^*]*\*)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let idx = 0;
@@ -24,6 +24,8 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
           {token.slice(1, -1)}
         </code>
       );
+    } else if (token.startsWith("*") && token.endsWith("*")) {
+      nodes.push(<em key={`${keyPrefix}-i-${idx}`}>{token.slice(1, -1)}</em>);
     }
     idx += 1;
     lastIndex = match.index + token.length;
@@ -36,7 +38,8 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
 }
 
 export function SafeMarkdown({ text }: { text: string }) {
-  const lines = text.split(/\r?\n/);
+  const cleaned = text.replace(/^\s*<\/?(?:REPLY|RESPONSE|MESSAGE|OUTPUT)\s*>\s*$/gim, "");
+  const lines = cleaned.split(/\r?\n/);
   const blocks: ReactNode[] = [];
   let listItems: string[] = [];
   let listType: "ul" | "ol" | null = null;
@@ -81,6 +84,17 @@ export function SafeMarkdown({ text }: { text: string }) {
       if (listType !== "ol") flushList();
       listType = "ol";
       listItems.push(olMatch[1]);
+      continue;
+    }
+    const quoteMatch = /^>\s+(.+)$/.exec(trimmed);
+    if (quoteMatch) {
+      flushList();
+      const qKey = `q-${blockIdx++}`;
+      blocks.push(
+        <blockquote key={qKey} className="md-quote">
+          {renderInline(quoteMatch[1], qKey)}
+        </blockquote>
+      );
       continue;
     }
     flushList();

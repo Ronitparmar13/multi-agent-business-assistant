@@ -341,8 +341,8 @@ def provision_google_user_and_session(
         db.flush()
 
     # Owner of their own personal workspace + sales_rep so they can exercise core tools.
-    for role in ("owner", "sales_rep"):
-        _ensure_membership(db, user_id=user.id, workspace_id=personal_ws.id, role=role)
+    # End-user signup receives least-privilege viewer role only (never owner/sales_rep/admin).
+    _ensure_membership(db, user_id=user.id, workspace_id=personal_ws.id, role="viewer")
 
     is_admin = email in _parse_admin_emails(settings.oauth_admin_emails)
     active_workspace_id = personal_ws.id
@@ -606,8 +606,8 @@ def register_email_user_and_session(
     db.add(personal_ws)
     db.flush()
 
-    for role in ("owner", "sales_rep"):
-        _ensure_membership(db, user_id=user.id, workspace_id=personal_ws.id, role=role)
+    # End-user signup receives least-privilege viewer role only (never owner/sales_rep/admin).
+    _ensure_membership(db, user_id=user.id, workspace_id=personal_ws.id, role="viewer")
 
     raw_session_token = _issue_session_for_user(
         db, user=user, workspace_id=personal_ws.id, settings=settings
@@ -635,9 +635,9 @@ def authenticate_email_user_and_session(
         raise AuthenticationError("Invalid email or password.")
 
     memberships = db.execute(
-        select(WorkspaceMembership.workspace_id, WorkspaceMembership.role).where(
-            WorkspaceMembership.user_id == user.id
-        )
+        select(WorkspaceMembership.workspace_id, WorkspaceMembership.role)
+        .where(WorkspaceMembership.user_id == user.id)
+        .order_by(WorkspaceMembership.created_at.asc(), WorkspaceMembership.workspace_id.asc())
     ).all()
     if not memberships:
         personal_ws_id = f"ws-{user.id[:12]}"
@@ -652,7 +652,7 @@ def authenticate_email_user_and_session(
                 )
             )
             db.flush()
-        _ensure_membership(db, user_id=user.id, workspace_id=personal_ws_id, role="owner")
+        _ensure_membership(db, user_id=user.id, workspace_id=personal_ws_id, role="viewer")
         active_ws = personal_ws_id
     else:
         default_admin_ws = settings.oauth_admin_default_workspace_id.strip()
@@ -661,9 +661,64 @@ def authenticate_email_user_and_session(
         if "admin" in roles and default_admin_ws and default_admin_ws in ws_ids:
             active_ws = default_admin_ws
         else:
-            active_ws = ws_ids[0]
+            admin_ws_id = next(
+                (ws_id for ws_id, role in memberships if role.lower() == "admin"),
+                None,
+            )
+            active_ws = admin_ws_id or ws_ids[0]
 
     raw_session_token = _issue_session_for_user(
         db, user=user, workspace_id=active_ws, settings=settings
     )
     return user, active_ws, raw_session_token
+
+
+def resolve_inbox_workspace_id(
+    db: Session | None,
+    *,
+    actor_workspace_id: str,
+    actor_roles: frozenset[str],
+    settings: Settings | None = None,
+) -> str:
+    """Resolve the shared business inbox workspace for end-user inquiries & hand-offs.
+
+    Security invariants:
+    - Staff actors (``admin``, ``owner``, ``sales_rep``) always keep their active workspace.
+    - Least-privilege end users (``viewer``) cannot read or enumerate the resolved workspace;
+      this helper is strictly write-only server routing for callbacks, orders, and escalations.
+    - Never accepts a client-supplied target workspace ID.
+    - Safely falls back to ``actor_workspace_id`` if no admin workspace exists (e.g. isolated tests).
+    """
+    normalized_roles = {r.strip().lower() for r in actor_roles if r and r.strip()}
+    if normalized_roles & {"admin", "owner", "sales_rep"}:
+        return actor_workspace_id
+    if db is None:
+        return actor_workspace_id
+
+    try:
+        if settings is not None:
+            preferred = settings.oauth_admin_default_workspace_id.strip()
+            if preferred:
+                has_staff = db.execute(
+                    select(WorkspaceMembership.workspace_id)
+                    .where(
+                        WorkspaceMembership.workspace_id == preferred,
+                        WorkspaceMembership.role.in_(("admin", "owner")),
+                    )
+                    .limit(1)
+                ).scalar_one_or_none()
+                if has_staff:
+                    return has_staff
+
+        admin_ws = db.execute(
+            select(WorkspaceMembership.workspace_id)
+            .where(WorkspaceMembership.role == "admin")
+            .order_by(
+                WorkspaceMembership.created_at.asc(),
+                WorkspaceMembership.workspace_id.asc(),
+            )
+            .limit(1)
+        ).scalar_one_or_none()
+        return admin_ws or actor_workspace_id
+    except Exception:
+        return actor_workspace_id

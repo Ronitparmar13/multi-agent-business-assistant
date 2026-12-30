@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { MagicBento, type MagicBentoItem } from "../../components/MagicBento";
 import type { AnalyticsQueryResponse } from "../../types/analytics";
 import { AnalyticsChart } from "./AnalyticsChart";
 import { formatScalar } from "./analyticsUtils";
@@ -62,19 +63,40 @@ export function AnalyticsResultsPanel({ result, onExportCsv }: AnalyticsResultsP
       )}
 
       {result.kpis.length > 0 && (
-        <div className="kpi-grid">
-          {result.kpis.map((kpi, idx) => (
-            <div key={`${kpi.label}-${idx}`} className="kpi-card">
-              <span className="kpi-label">{kpi.label}</span>
-              <strong className="kpi-value">{kpi.formatted_value}</strong>
-              {kpi.column && (
-                <span className="muted mono" style={{ fontSize: "0.74rem" }}>
-                  {kpi.aggregation ? `${kpi.aggregation}(${kpi.column})` : kpi.column}
-                </span>
-              )}
-            </div>
-          ))}
-        </div>
+        <MagicBento
+          columns={Math.max(1, Math.min(4, result.kpis.length))}
+          rowHeight="auto"
+          gap={12}
+          radius={14}
+          theme="light"
+          glowColor="#0f766e"
+          enableBorderGlow
+          enableSpotlight
+          spotlightRadius={220}
+          enableStars
+          particleCount={12}
+          enableTilt
+          clickEffect
+          ariaLabel="Calculated analytics KPIs"
+          items={result.kpis.map(
+            (kpi, idx): MagicBentoItem => ({
+              id: `kpi-${kpi.label}-${idx}`,
+              label: kpi.label,
+              glowColor: idx % 2 === 0 ? "#0f766e" : "#0e7490",
+              content: (
+                <div className="magic-bento__kpi-inner">
+                  <span className="kpi-label">{kpi.label}</span>
+                  <strong className="kpi-value">{kpi.formatted_value}</strong>
+                  {kpi.column && (
+                    <span className="muted mono" style={{ fontSize: "0.74rem" }}>
+                      {kpi.aggregation ? `${kpi.aggregation}(${kpi.column})` : kpi.column}
+                    </span>
+                  )}
+                </div>
+              ),
+            })
+          )}
+        />
       )}
 
       {result.chart && <AnalyticsChart spec={result.chart} />}

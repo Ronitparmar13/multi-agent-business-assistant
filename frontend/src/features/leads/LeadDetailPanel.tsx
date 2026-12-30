@@ -66,6 +66,7 @@ export function LeadDetailPanel({
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lastLeadId, setLastLeadId] = useState(lead.id);
+  const [activeLeadTab, setActiveLeadTab] = useState<"overview" | "email">("overview");
 
   const isDirty =
     status !== lead.status ||
@@ -80,6 +81,9 @@ export function LeadDetailPanel({
   useEffect(() => {
     const switchedLead = lead.id !== lastLeadId;
     if (switchedLead || !isDirty) {
+      if (switchedLead) {
+        setActiveLeadTab("overview");
+      }
       setStatus(lead.status);
       setContactName(lead.contact_name ?? "");
       setContactEmail(lead.contact_email ?? "");
@@ -166,6 +170,33 @@ export function LeadDetailPanel({
     ? Object.values(lead.qualification_breakdown.breakdown)
     : [];
 
+  async function handleQuickCloseStatus(nextStatus: "contacted" | "converted") {
+    setSaving(true);
+    setMessage(null);
+    setError(null);
+    try {
+      const updated = await client.updateLead(lead.id, {
+        expected_version: lead.version,
+        status: nextStatus,
+      });
+      setStatus(updated.status);
+      onLeadUpdated(updated);
+      setMessage(
+        nextStatus === "contacted"
+          ? "Call / email marked completed and request closed."
+          : "Request closed and marked converted."
+      );
+    } catch (err) {
+      if (err instanceof SalesApiError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setError(err instanceof Error ? err.message : "Failed to update request status.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <div className="card stack">
       <div className="row space-between">
@@ -179,6 +210,116 @@ export function LeadDetailPanel({
         </div>
         <span className={`badge badge-${lead.status}`}>{lead.status}</span>
       </div>
+
+      <div className="subtab-bar" role="tablist" aria-label="Lead workspace sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeLeadTab === "overview"}
+          className={`subtab-btn ${activeLeadTab === "overview" ? "subtab-active" : ""}`}
+          onClick={() => setActiveLeadTab("overview")}
+        >
+          Overview &amp; Scores
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeLeadTab === "email"}
+          className={`subtab-btn ${activeLeadTab === "email" ? "subtab-active" : ""}`}
+          onClick={() => setActiveLeadTab("email")}
+        >
+          Follow-Up Email
+        </button>
+        {principal.can_generate_drafts && activeLeadTab !== "email" && (
+          <button
+            type="button"
+            className="btn-primary btn-sm"
+            style={{ marginInlineStart: "auto" }}
+            onClick={() => setActiveLeadTab("email")}
+          >
+            Draft / Send Email
+          </button>
+        )}
+      </div>
+
+      {activeLeadTab === "email" && (
+        <FollowUpPanel
+          client={client}
+          leadId={lead.id}
+          principal={principal}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
+
+      {activeLeadTab === "overview" && (
+      <>
+
+      {(lead.source === "chat_order" || lead.source === "chat_callback") &&
+        lead.status === "new" && (
+          <div className="banner banner-warn stack" role="status" style={{ gap: "0.55rem" }}>
+            <div>
+              <strong>
+                Action needed —{" "}
+                {lead.source === "chat_order"
+                  ? "Order Enquiry (Phone Call / Email Follow-up)"
+                  : "Consultant Callback (Phone Call / Email Follow-up)"}
+              </strong>
+              <div style={{ marginTop: "0.2rem" }}>
+                <strong>Topic:</strong>{" "}
+                {lead.callback_topic || lead.interest || "Product consultation & quote"}
+              </div>
+              <div style={{ marginTop: "0.15rem" }}>
+                <strong>Phone:</strong> {lead.contact_phone || "not provided yet"} ·{" "}
+                <strong>Email:</strong> {lead.contact_email || "not provided yet"}
+                {lead.budget ? ` · Budget: ${lead.budget}` : ""}
+              </div>
+            </div>
+            {principal.can_edit_leads && (
+              <div className="row" style={{ gap: "0.5rem" }}>
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  disabled={saving}
+                  onClick={() => void handleQuickCloseStatus("contacted")}
+                >
+                  {saving ? "Closing..." : "Mark Call / Email Completed"}
+                </button>
+                <button
+                  type="button"
+                  className="btn-outline btn-sm"
+                  disabled={saving}
+                  onClick={() => void handleQuickCloseStatus("converted")}
+                >
+                  Close &amp; Convert
+                </button>
+                {principal.can_generate_drafts && (
+                  <button
+                    type="button"
+                    className="btn-outline btn-sm"
+                    onClick={() => setActiveLeadTab("email")}
+                  >
+                    Draft / Send Email
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+      {(lead.source === "chat_order" || lead.source === "chat_callback") &&
+        (lead.status === "contacted" || lead.status === "converted") && (
+          <div className="banner banner-success" role="status">
+            <strong>
+              {lead.status === "converted"
+                ? "Request Closed — Converted"
+                : "Call / Email Completed — Request Closed"}
+            </strong>
+            <div style={{ marginTop: "0.15rem" }}>
+              <strong>Topic:</strong>{" "}
+              {lead.callback_topic || lead.interest || "Product consultation & quote"}
+            </div>
+          </div>
+        )}
 
       <section aria-label="Lead scores" className="stack">
         <div className="scores-grid">
@@ -381,15 +522,8 @@ export function LeadDetailPanel({
           )}
         </form>
       </section>
-
-      <hr style={{ border: "none", borderTop: "1px solid var(--border-subtle)" }} />
-
-      <FollowUpPanel
-        client={client}
-        leadId={lead.id}
-        principal={principal}
-        onUnauthorized={onUnauthorized}
-      />
+      </>
+      )}
     </div>
   );
 }

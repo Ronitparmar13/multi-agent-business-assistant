@@ -66,7 +66,7 @@ def create_app(
             CORSMiddleware,
             allow_origins=cors_origins,
             allow_credentials=True,
-            allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
             expose_headers=["X-Request-ID", "Retry-After"],
         )
@@ -94,6 +94,9 @@ def create_app(
                 max_bytes,
                 int(runtime_settings.kb_max_upload_size_mb) * 1024 * 1024 + 262_144,
             )
+        elif request.method == "PUT" and request.url.path.startswith("/api/v1/chat/threads/"):
+            # Allow persisted chat threads with embedded Analytics tables/charts up to 512 KiB.
+            max_bytes = max(max_bytes, 512 * 1024)
         if request.method in {"POST", "PUT", "PATCH"}:
             content_length_raw = request.headers.get("content-length")
             if content_length_raw is not None:

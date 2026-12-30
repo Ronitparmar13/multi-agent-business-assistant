@@ -1,3 +1,4 @@
+import type { ChatThread } from "../features/chat/chatHistory";
 import type { AgentResult, ChatCallResult, ChatMessageRequest } from "../types/chat";
 
 export class ChatApiError extends Error {
@@ -165,6 +166,67 @@ export function createChatApiClient(options: ChatClientOptions) {
         requestId: finalRequestId,
         durationMs: Math.max(0, Math.round(performance.now() - started)),
       };
+    },
+
+    async listThreads(): Promise<ChatThread[]> {
+      const headers = buildHeaders();
+      const response = await fetchImpl(`${baseUrl}/api/v1/chat/threads`, {
+        method: "GET",
+        headers,
+        credentials: "include",
+      });
+      const data = await parseJsonSafe(response);
+      if (!response.ok) {
+        const detail =
+          typeof data?.detail === "string"
+            ? data.detail
+            : `Failed to load chat history (${response.status}).`;
+        throw new ChatApiError(detail, response.status);
+      }
+      const items = Array.isArray(data?.items) ? data.items : [];
+      return items as unknown as ChatThread[];
+    },
+
+    async saveThread(thread: ChatThread): Promise<ChatThread | null> {
+      const headers = buildHeaders();
+      const response = await fetchImpl(
+        `${baseUrl}/api/v1/chat/threads/${encodeURIComponent(thread.id)}`,
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            title: thread.title,
+            dataset_id: thread.datasetId || null,
+            last_agent: thread.lastAgent ?? null,
+            is_greeting: Boolean(thread.isGreeting),
+            is_general_chat: Boolean(thread.isGeneralChat),
+            handoff_required: Boolean(thread.handoffRequired),
+            updated_at_ms: Math.max(0, Math.round(thread.updatedAt)),
+            entries: thread.entries.slice(-100),
+          }),
+          credentials: "include",
+        }
+      );
+      if (!response.ok) {
+        return null;
+      }
+      const data = await parseJsonSafe(response);
+      return (data as unknown as ChatThread) ?? null;
+    },
+
+    async deleteThread(threadId: string): Promise<void> {
+      const headers = buildHeaders();
+      const response = await fetchImpl(
+        `${baseUrl}/api/v1/chat/threads/${encodeURIComponent(threadId)}`,
+        {
+          method: "DELETE",
+          headers,
+          credentials: "include",
+        }
+      );
+      if (!response.ok && response.status !== 204 && response.status !== 404) {
+        throw new ChatApiError(`Failed to delete chat session (${response.status}).`, response.status);
+      }
     },
   };
 }

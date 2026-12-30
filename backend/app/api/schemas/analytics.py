@@ -210,3 +210,39 @@ class QueryHistoryListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class OperationsStreamCount(BaseModel):
+    """Live vs completed request counts for one workspace workflow stream."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str
+    label: str
+    live: int
+    completed: int
+
+
+class OperationsDailyPoint(BaseModel):
+    """One UTC calendar day bucket of live vs completed requests."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    date: str
+    live: int
+    completed: int
+
+
+class OperationsMetricsResponse(BaseModel):
+    """Workspace-scoped live vs completed request counts for Analytics Agent charts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    live_requests: int
+    completed_requests: int
+    total_requests: int
+    completion_rate_pct: float
+    pending_sales_callbacks: int
+    streams: list[OperationsStreamCount]
+    daily: list[OperationsDailyPoint]

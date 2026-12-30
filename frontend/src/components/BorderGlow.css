@@ -1,0 +1,157 @@
+.border-glow-card {
+  --edge-proximity: 0;
+  --cursor-angle: 45deg;
+  --edge-sensitivity: 28;
+  --color-sensitivity: calc(var(--edge-sensitivity) + 20);
+  --border-radius: 22px;
+  --glow-padding: 26px;
+  --cone-spread: 28;
+
+  position: relative;
+  border-radius: var(--border-radius);
+  isolation: isolate;
+  transform: translate3d(0, 0, 0.01px);
+  display: grid;
+  border: 1px solid var(--border-strong);
+  background: var(--card-bg, #ffffff);
+  overflow: visible;
+  box-shadow: 0 8px 24px -14px rgba(15, 23, 42, 0.18);
+}
+
+.border-glow-card--light {
+  border-color: rgba(15, 23, 42, 0.14);
+  box-shadow:
+    rgba(15, 23, 42, 0.04) 0 1px 2px,
+    rgba(15, 23, 42, 0.06) 0 8px 24px;
+}
+
+.border-glow-card--light::after,
+.border-glow-card--light > .edge-light {
+  mix-blend-mode: normal;
+}
+
+.border-glow-card::before,
+.border-glow-card::after,
+.border-glow-card > .edge-light {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  transition: opacity 0.25s ease-out;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.border-glow-card:not(:hover):not(:focus-within):not(.sweep-active)::before,
+.border-glow-card:not(:hover):not(:focus-within):not(.sweep-active)::after,
+.border-glow-card:not(:hover):not(:focus-within):not(.sweep-active) > .edge-light {
+  opacity: 0;
+  transition: opacity 0.6s ease-in-out;
+}
+
+.border-glow-card::before {
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(var(--card-bg, #ffffff) 0 100%) padding-box,
+    linear-gradient(rgb(255 255 255 / 0%) 0% 100%) border-box,
+    var(--gradient-one, radial-gradient(at 80% 55%, #0f766e 0px, transparent 50%)) border-box,
+    var(--gradient-two, radial-gradient(at 69% 34%, #0e7490 0px, transparent 50%)) border-box,
+    var(--gradient-three, radial-gradient(at 8% 6%, #14b8a6 0px, transparent 50%)) border-box,
+    var(--gradient-four, radial-gradient(at 41% 38%, #0284c7 0px, transparent 50%)) border-box,
+    var(--gradient-five, radial-gradient(at 86% 85%, #2dd4bf 0px, transparent 50%)) border-box,
+    var(--gradient-six, radial-gradient(at 82% 18%, #2563eb 0px, transparent 50%)) border-box,
+    var(--gradient-seven, radial-gradient(at 51% 4%, #0d9488 0px, transparent 50%)) border-box,
+    var(--gradient-base, linear-gradient(#0f766e 0 100%)) border-box;
+
+  opacity: calc((var(--edge-proximity) - var(--color-sensitivity)) / (100 - var(--color-sensitivity)));
+
+  mask-image: conic-gradient(
+    from var(--cursor-angle) at center,
+    black calc(var(--cone-spread) * 1%),
+    transparent calc((var(--cone-spread) + 15) * 1%),
+    transparent calc((100 - var(--cone-spread) - 15) * 1%),
+    black calc((100 - var(--cone-spread)) * 1%)
+  );
+}
+
+.border-glow-card::after {
+  border: 1px solid transparent;
+  background:
+    var(--gradient-one, radial-gradient(at 80% 55%, #0f766e 0px, transparent 50%)) padding-box,
+    var(--gradient-two, radial-gradient(at 69% 34%, #0e7490 0px, transparent 50%)) padding-box,
+    var(--gradient-three, radial-gradient(at 8% 6%, #14b8a6 0px, transparent 50%)) padding-box,
+    var(--gradient-four, radial-gradient(at 41% 38%, #0284c7 0px, transparent 50%)) padding-box,
+    var(--gradient-five, radial-gradient(at 86% 85%, #2dd4bf 0px, transparent 50%)) padding-box,
+    var(--gradient-six, radial-gradient(at 82% 18%, #2563eb 0px, transparent 50%)) padding-box,
+    var(--gradient-seven, radial-gradient(at 51% 4%, #0d9488 0px, transparent 50%)) padding-box,
+    var(--gradient-base, linear-gradient(#0f766e 0 100%)) padding-box;
+
+  mask-image:
+    linear-gradient(to bottom, black, black),
+    radial-gradient(ellipse at 50% 50%, black 40%, transparent 65%),
+    radial-gradient(ellipse at 66% 66%, black 5%, transparent 40%),
+    radial-gradient(ellipse at 33% 33%, black 5%, transparent 40%),
+    radial-gradient(ellipse at 66% 33%, black 5%, transparent 40%),
+    radial-gradient(ellipse at 33% 66%, black 5%, transparent 40%),
+    conic-gradient(from var(--cursor-angle) at center, transparent 5%, black 15%, black 85%, transparent 95%);
+
+  mask-composite: subtract, add, add, add, add, add;
+  opacity: calc(
+    var(--fill-opacity, 0.14) *
+      (var(--edge-proximity) - var(--color-sensitivity)) /
+      (100 - var(--color-sensitivity))
+  );
+  mix-blend-mode: soft-light;
+}
+
+.border-glow-card > .edge-light {
+  inset: calc(var(--glow-padding) * -1);
+  pointer-events: none;
+  z-index: 1;
+
+  mask-image: conic-gradient(
+    from var(--cursor-angle) at center,
+    black 2.5%,
+    transparent 10%,
+    transparent 90%,
+    black 97.5%
+  );
+
+  opacity: calc(
+    (var(--edge-proximity) - var(--edge-sensitivity)) / (100 - var(--edge-sensitivity))
+  );
+}
+
+.border-glow-card > .edge-light::before {
+  content: "";
+  position: absolute;
+  inset: var(--glow-padding);
+  border-radius: inherit;
+  box-shadow:
+    inset 0 0 0 1px var(--glow-color, hsl(174deg 72% 44% / 100%)),
+    inset 0 0 1px 0 var(--glow-color-60, hsl(174deg 72% 44% / 60%)),
+    inset 0 0 3px 0 var(--glow-color-50, hsl(174deg 72% 44% / 50%)),
+    inset 0 0 6px 0 var(--glow-color-40, hsl(174deg 72% 44% / 40%)),
+    inset 0 0 14px 0 var(--glow-color-30, hsl(174deg 72% 44% / 30%)),
+    0 0 2px 0 var(--glow-color-60, hsl(174deg 72% 44% / 60%)),
+    0 0 6px 0 var(--glow-color-40, hsl(174deg 72% 44% / 40%)),
+    0 0 16px 0 var(--glow-color-30, hsl(174deg 72% 44% / 30%)),
+    0 0 28px 2px var(--glow-color-10, hsl(174deg 72% 44% / 10%));
+}
+
+.border-glow-inner {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  /* Keep visible so MentionDeck upward popup menu is never clipped. */
+  overflow: visible;
+  z-index: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .border-glow-card::before,
+  .border-glow-card::after,
+  .border-glow-card > .edge-light {
+    transition: none;
+  }
+}

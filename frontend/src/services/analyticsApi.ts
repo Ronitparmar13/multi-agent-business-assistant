@@ -7,6 +7,7 @@ import type {
   DatasetListResponse,
   DatasetPreview,
   DatasetProfileResponse,
+  OperationsMetricsResponse,
   QueryHistoryDetail,
   QueryHistoryListResponse,
 } from "../types/analytics";
@@ -102,6 +103,10 @@ export function createAnalyticsApiClient(options: AnalyticsClientOptions) {
   return {
     getPrincipal(): Promise<AnalyticsPrincipalInfo> {
       return request<AnalyticsPrincipalInfo>("/api/v1/analytics/me");
+    },
+
+    getOperationsMetrics(): Promise<OperationsMetricsResponse> {
+      return request<OperationsMetricsResponse>("/api/v1/analytics/operations-metrics");
     },
 
     listDatasets(params: ListDatasetsParams = {}): Promise<DatasetListResponse> {

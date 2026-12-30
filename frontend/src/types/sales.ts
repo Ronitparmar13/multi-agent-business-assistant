@@ -80,6 +80,7 @@ export interface LeadRecord {
   timeline: string | null;
   status: LeadStatus;
   source: string | null;
+  callback_topic?: string | null;
   idempotency_key: string | null;
   version: number;
   completeness_score: number | null;

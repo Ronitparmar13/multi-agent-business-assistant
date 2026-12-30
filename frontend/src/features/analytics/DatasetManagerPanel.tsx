@@ -78,7 +78,8 @@ export function DatasetManagerPanel({
                 <div className="dataset-item-main">
                   <button
                     type="button"
-                    className="link-btn"
+                    className="link-btn dataset-item-title"
+                    title={ds.original_filename}
                     onClick={() => onSelect(ds.id)}
                     aria-current={isSelected ? "true" : undefined}
                   >

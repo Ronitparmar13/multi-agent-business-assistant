@@ -288,3 +288,27 @@ export interface QueryHistoryListResponse {
   limit: number;
   offset: number;
 }
+
+export interface OperationsStreamCount {
+  key: string;
+  label: string;
+  live: number;
+  completed: number;
+}
+
+export interface OperationsDailyPoint {
+  date: string;
+  live: number;
+  completed: number;
+}
+
+export interface OperationsMetricsResponse {
+  workspace_id: string;
+  live_requests: number;
+  completed_requests: number;
+  total_requests: number;
+  completion_rate_pct: number;
+  pending_sales_callbacks: number;
+  streams: OperationsStreamCount[];
+  daily: OperationsDailyPoint[];
+}

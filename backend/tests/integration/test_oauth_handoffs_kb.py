@@ -364,12 +364,11 @@ def test_sse_stream_auto_handoff_queue_and_kb_upload_lifecycle(
         assert client.delete(f"/api/v1/admin/kb/documents/{doc_id}").status_code == 200
         assert doc_id in deleted_ids
 
-        # Non-admin denied on KB & cannot see admin's handoffs.
+        # Non-admin (End User) denied on KB AND hand-off queue management.
         client.cookies.set(settings.oauth_session_cookie_name, user_cookie)
         assert client.get("/api/v1/admin/kb/documents").status_code == 403
         user_handoffs = client.get("/api/v1/handoffs")
-        assert user_handoffs.status_code == 200
-        assert user_handoffs.json()["items"] == []
+        assert user_handoffs.status_code == 403
 
 
 def test_email_password_register_login_logout_security(platform_env) -> None:
@@ -413,7 +412,9 @@ def test_email_password_register_login_logout_security(platform_env) -> None:
         assert me.json()["actor_id"] == "boss@company.example"
         assert me.json()["display_name"] == "Priya Shah"
         assert "admin" not in me.json()["roles"]
-        assert "owner" in me.json()["roles"]
+        assert "owner" not in me.json()["roles"]
+        assert "sales_rep" not in me.json()["roles"]
+        assert "viewer" in me.json()["roles"]
 
         # Duplicate registration denied.
         dup = client.post(
@@ -456,3 +457,169 @@ def test_email_password_register_login_logout_security(platform_env) -> None:
         assert u.password_hash is not None
         assert u.password_hash.startswith("scrypt$")
         assert "StrongPassword!23" not in u.password_hash
+
+
+@pytest.mark.anyio
+async def test_end_user_callback_and_handoff_visible_to_admin_and_threads_persist(
+    platform_env,
+) -> None:
+    app, settings, _, _ = platform_env
+    from sqlalchemy import select
+    from app.agents.sales_agent.auth import ActorContext
+    from app.database.models import Lead
+    from app.orchestrator.sales_lead_capture import capture_chat_lead_if_eligible
+    from app.schemas.agent import AgentRequest, AgentResult
+
+    with get_session_factory()() as db:
+        _admin_user, admin_ws, admin_cookie = provision_google_user_and_session(
+            db,
+            {"sub": "g-admin-2", "email": "boss@company.example", "name": "Admin Boss"},
+            settings,
+        )
+        assert admin_ws == "team-ws"
+
+    with TestClient(app) as client:
+        # 1. Normal end user registers (least-privilege viewer in personal workspace).
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "buyer@example.com",
+                "password": "StrongPassword!23",
+                "display_name": "Tushar Buyer",
+            },
+        )
+        assert reg.status_code == 201
+        buyer_ws = reg.json()["workspace_id"]
+        assert buyer_ws != admin_ws
+
+        # 2. Buyer clicks "Talk to human" -> ticket lands in Admin's inbox workspace.
+        ho_res = client.post(
+            "/api/v1/handoffs",
+            json={
+                "conversation_id": "conv-buyer-1",
+                "query": "Please have a consultant call me.",
+                "reason": "Customer requested a human agent from Chat.",
+                "selected_agent": "unknown",
+            },
+        )
+        assert ho_res.status_code == 201
+        assert ho_res.json()["workspace_id"] == admin_ws
+        # Viewer still cannot read Admin's hand-off queue or any leads in Admin's workspace.
+        assert client.get("/api/v1/handoffs").status_code == 403
+        buyer_leads_res = client.get("/api/v1/sales/leads")
+        assert buyer_leads_res.status_code == 200
+        assert buyer_leads_res.json()["items"] == []
+
+        # 3. Buyer saves chat thread -> persists across logout & login.
+        put_res = client.put(
+            "/api/v1/chat/threads/conv-buyer-1",
+            json={
+                "title": "Need phone recommendation",
+                "dataset_id": None,
+                "last_agent": "sales",
+                "is_greeting": False,
+                "is_general_chat": False,
+                "handoff_required": False,
+                "updated_at_ms": 1735555555000,
+                "entries": [
+                    {
+                        "id": "m1",
+                        "role": "user",
+                        "text": "I want a phone under 25k",
+                        "timestamp": "2:00 PM",
+                    }
+                ],
+            },
+        )
+        assert put_res.status_code == 200
+        assert put_res.json()["id"] == "conv-buyer-1"
+
+        assert client.post("/api/v1/auth/logout").status_code == 200
+        assert client.get("/api/v1/chat/threads").status_code == 401
+
+        relogin = client.post(
+            "/api/v1/auth/login",
+            json={"email": "buyer@example.com", "password": "StrongPassword!23"},
+        )
+        assert relogin.status_code == 200
+        listed = client.get("/api/v1/chat/threads")
+        assert listed.status_code == 200
+        assert len(listed.json()["items"]) == 1
+        assert listed.json()["items"][0]["title"] == "Need phone recommendation"
+
+        # 4. End-user chat callback lead routes into Admin's workspace (team-ws).
+        with get_session_factory()() as db:
+            buyer_actor = ActorContext(
+                actor_id="buyer@example.com",
+                workspace_id=buyer_ws,
+                roles=frozenset({"viewer"}),
+                trusted=True,
+                auth_source="oauth_session",
+            )
+            req = AgentRequest(
+                query="My name is Tushar Buyer, email buyer@example.com, please call me about phones.",
+                user_id="buyer@example.com",
+                workspace_id=buyer_ws,
+                conversation_id="conv-buyer-1",
+                message_id="msg-1",
+                metadata={"save_lead_on_contact": True},
+            )
+            base_res = AgentResult(
+                selected_agent="sales",
+                answer="Thanks!",
+                confidence=0.9,
+                handoff_required=False,
+                metadata={
+                    "sales": {
+                        "extraction_status": "success",
+                        "fields": {
+                            "contact_name": "Tushar Buyer",
+                            "contact_email": "buyer@example.com",
+                            "interest": "phones",
+                        },
+                        "evidence": {
+                            "contact_name": "My name is Tushar Buyer",
+                            "contact_email": "email buyer@example.com",
+                            "interest": "about phones",
+                        },
+                    }
+                },
+            )
+            lead_info = await capture_chat_lead_if_eligible(
+                req, base_res, actor=buyer_actor, db=db, settings=settings
+            )
+            db.commit()
+            assert lead_info is not None and lead_info["saved"] is True
+            lead_row = db.execute(
+                select(Lead).where(Lead.id == lead_info["lead_id"])
+            ).scalar_one()
+            assert lead_row.workspace_id == admin_ws
+            assert lead_row.scoring_breakdown["submitted_by_user_id"] == "buyer@example.com"
+            assert lead_row.scoring_breakdown["source_workspace_id"] == buyer_ws
+
+        # Buyer still cannot see their routed lead inside Admin's workspace.
+        assert client.get("/api/v1/sales/leads").json()["items"] == []
+
+        # 5. Admin logs in: sees buyer's handoff & callback lead, NOT buyer's private chats.
+        client.cookies.clear()
+        client.cookies.set(settings.oauth_session_cookie_name, admin_cookie)
+        admin_handoffs = client.get("/api/v1/handoffs")
+        assert admin_handoffs.status_code == 200
+        assert any(item["user_id"] == "buyer@example.com" for item in admin_handoffs.json()["items"])
+
+        admin_leads = client.get("/api/v1/sales/leads")
+        assert admin_leads.status_code == 200
+        assert any(item["contact_email"] == "buyer@example.com" for item in admin_leads.json()["items"])
+
+        admin_threads = client.get("/api/v1/chat/threads")
+        assert admin_threads.status_code == 200
+        assert admin_threads.json()["items"] == []
+
+        # Admin deleting buyer's thread ID cannot touch buyer's thread.
+        assert client.delete("/api/v1/chat/threads/conv-buyer-1").status_code == 204
+        client.cookies.clear()
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": "buyer@example.com", "password": "StrongPassword!23"},
+        )
+        assert len(client.get("/api/v1/chat/threads").json()["items"]) == 1

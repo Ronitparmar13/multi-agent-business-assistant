@@ -78,6 +78,7 @@ class LeadResponse(BaseModel):
     timeline: str | None = None
     status: str
     source: str | None = None
+    callback_topic: str | None = None
     idempotency_key: str | None = None
     version: int = 1
     completeness_score: float | None = None
@@ -119,6 +120,15 @@ class LeadResponse(BaseModel):
         elif lead.lead_score is not None:
             qualification_score = lead.lead_score
 
+        raw_topic = raw_payload.get("chat_topic")
+        callback_topic: str | None = None
+        if isinstance(raw_topic, str) and raw_topic.strip():
+            callback_topic = raw_topic.strip()
+        elif lead.interest and lead.interest.strip():
+            callback_topic = lead.interest.strip()
+        elif lead.budget and lead.budget.strip():
+            callback_topic = f"Budget {lead.budget.strip()}"
+
         return cls(
             id=lead.id,
             workspace_id=lead.workspace_id,
@@ -131,6 +141,7 @@ class LeadResponse(BaseModel):
             timeline=lead.timeline,
             status=lead.status,
             source=lead.source,
+            callback_topic=callback_topic,
             idempotency_key=lead.idempotency_key,
             version=lead.version,
             completeness_score=completeness_score,

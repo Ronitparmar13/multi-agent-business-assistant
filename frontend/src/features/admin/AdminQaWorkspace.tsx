@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
+import { MagicBento } from "../../components/MagicBento";
 import { AdminQaApiError, type AdminQaApiClient } from "../../services/adminQaApi";
 import type { AnalyticsApiClient } from "../../services/analyticsApi";
 import type { ChatApiClient } from "../../services/chatApi";
@@ -330,53 +331,131 @@ export function AdminQaWorkspace({
 
       {activeTab === "overview" && (
         <div className="stack">
-          <section className="kpi-grid">
-            <div className="kpi-card">
-              <span className="kpi-label">Overall System Health</span>
-              <strong className="kpi-value" style={{ fontSize: "1.2rem" }}>
-                {statusData ? STATUS_LABELS[statusData.overall_status] : "Loading..."}
-              </strong>
-            </div>
-            <div className="kpi-card">
-              <span className="kpi-label">Latest Run — Passed</span>
-              <strong className="kpi-value" style={{ color: "var(--accent)" }}>
-                {latestRun ? latestRun.passed : "—"}
-              </strong>
-            </div>
-            <div className="kpi-card">
-              <span className="kpi-label">Latest Run — Failed / Errors</span>
-              <strong className="kpi-value" style={{ color: latestRun && latestRun.failed + latestRun.errors > 0 ? "var(--danger)" : undefined }}>
-                {latestRun ? `${latestRun.failed} / ${latestRun.errors}` : "—"}
-              </strong>
-            </div>
-            <div className="kpi-card">
-              <span className="kpi-label">Latest Run — Skipped</span>
-              <strong className="kpi-value">{latestRun ? latestRun.skipped : "—"}</strong>
-            </div>
-          </section>
+          <MagicBento
+            columns={4}
+            rowHeight="auto"
+            gap={12}
+            radius={14}
+            theme="light"
+            glowColor="#0f766e"
+            enableBorderGlow
+            enableSpotlight
+            spotlightRadius={220}
+            enableStars
+            particleCount={12}
+            enableTilt
+            clickEffect
+            ariaLabel="QA overview summary"
+            items={[
+              {
+                id: "qa-health",
+                glowColor:
+                  statusData?.overall_status === "operational"
+                    ? "#047857"
+                    : statusData?.overall_status === "warning"
+                      ? "#b45309"
+                      : statusData?.overall_status === "unavailable"
+                        ? "#be123c"
+                        : "#0f766e",
+                content: (
+                  <div className="magic-bento__kpi-inner">
+                    <span className="kpi-label">Overall System Health</span>
+                    <strong className="kpi-value" style={{ fontSize: "1.2rem" }}>
+                      {statusData ? STATUS_LABELS[statusData.overall_status] : "Loading..."}
+                    </strong>
+                  </div>
+                ),
+              },
+              {
+                id: "qa-passed",
+                glowColor: "#059669",
+                content: (
+                  <div className="magic-bento__kpi-inner">
+                    <span className="kpi-label">Latest Run — Passed</span>
+                    <strong className="kpi-value" style={{ color: "var(--accent)" }}>
+                      {latestRun ? latestRun.passed : "—"}
+                    </strong>
+                  </div>
+                ),
+              },
+              {
+                id: "qa-failed",
+                glowColor: latestRun && latestRun.failed + latestRun.errors > 0 ? "#be123c" : "#0e7490",
+                content: (
+                  <div className="magic-bento__kpi-inner">
+                    <span className="kpi-label">Latest Run — Failed / Errors</span>
+                    <strong
+                      className="kpi-value"
+                      style={{
+                        color:
+                          latestRun && latestRun.failed + latestRun.errors > 0
+                            ? "var(--danger)"
+                            : undefined,
+                      }}
+                    >
+                      {latestRun ? `${latestRun.failed} / ${latestRun.errors}` : "—"}
+                    </strong>
+                  </div>
+                ),
+              },
+              {
+                id: "qa-skipped",
+                glowColor: "#64748b",
+                content: (
+                  <div className="magic-bento__kpi-inner">
+                    <span className="kpi-label">Latest Run — Skipped</span>
+                    <strong className="kpi-value">{latestRun ? latestRun.skipped : "—"}</strong>
+                  </div>
+                ),
+              },
+            ]}
+          />
 
           <section className="card">
             <h3>Live Component Status</h3>
             {statusData ? (
-              <div className="health-grid">
-                {statusData.components.map((comp) => (
-                  <article key={comp.key} className="health-card">
-                    <div className="row space-between">
-                      <strong>{comp.label}</strong>
-                      <span className={`badge comp-${comp.status}`}>
-                        {STATUS_LABELS[comp.status]}
-                      </span>
-                    </div>
-                    <p className="muted" style={{ fontSize: "0.84rem", margin: "0.45rem 0" }}>
-                      {comp.summary}
-                    </p>
-                    <details className="provenance-details">
-                      <summary>Safe diagnostics</summary>
-                      <pre className="plan-json">{JSON.stringify(comp.details, null, 2)}</pre>
-                    </details>
-                  </article>
-                ))}
-              </div>
+              <MagicBento
+                columns={3}
+                minCellWidth={250}
+                rowHeight="auto"
+                gap={12}
+                radius={14}
+                theme="light"
+                glowColor="#0f766e"
+                enableBorderGlow
+                enableSpotlight
+                spotlightRadius={260}
+                clickEffect
+                ariaLabel="Live component health diagnostics"
+                items={statusData.components.map((comp) => ({
+                  id: `comp-${comp.key}`,
+                  glowColor:
+                    comp.status === "operational"
+                      ? "#047857"
+                      : comp.status === "warning"
+                        ? "#b45309"
+                        : comp.status === "unavailable"
+                          ? "#be123c"
+                          : "#64748b",
+                  content: (
+                    <article>
+                      <div className="row space-between">
+                        <strong>{comp.label}</strong>
+                        <span className={`badge comp-${comp.status}`}>
+                          {STATUS_LABELS[comp.status]}
+                        </span>
+                      </div>
+                      <p className="muted" style={{ fontSize: "0.84rem", margin: "0.45rem 0" }}>
+                        {comp.summary}
+                      </p>
+                      <details className="provenance-details">
+                        <summary>Safe diagnostics</summary>
+                        <pre className="plan-json">{JSON.stringify(comp.details, null, 2)}</pre>
+                      </details>
+                    </article>
+                  ),
+                }))}
+              />
             ) : (
               <div className="empty-state">Loading live diagnostics from /api/v1/admin/qa/status…</div>
             )}

@@ -61,6 +61,9 @@ from app.api.schemas.analytics import (
     DatasetProfileResponse,
     DatasetSheetsResponse,
     DatasetSummaryResponse,
+    OperationsDailyPoint,
+    OperationsMetricsResponse,
+    OperationsStreamCount,
     QueryHistoryDetailResponse,
     QueryHistoryItemResponse,
     QueryHistoryListResponse,
@@ -158,6 +161,142 @@ def get_analytics_me(
         can_upload_datasets=bool(role_set & ANALYTICS_UPLOAD_ROLES),
         can_query_datasets=bool(role_set & ANALYTICS_QUERY_ROLES),
         can_delete_datasets=bool(role_set & ANALYTICS_DELETE_ROLES),
+    )
+
+
+@router.get("/operations-metrics", response_model=OperationsMetricsResponse)
+def get_operations_metrics(
+    actor: ActorContext = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+) -> OperationsMetricsResponse:
+    """Return real workspace-scoped live vs completed request counts for dashboard charts."""
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import select
+
+    from app.database.models import (
+        AnalyticsQuery,
+        AnalyticsQueryStatus,
+        HandoffStatus,
+        HandoffTicket,
+        Lead,
+        LeadStatus,
+    )
+
+    try:
+        ws = authorize_analytics_read(actor, actor.workspace_id, action="operations_metrics")
+    except AnalyticsAuthorizationError as exc:
+        _raise_for_analytics_error(exc)
+
+    now_utc = datetime.now(timezone.utc)
+    days = [(now_utc - timedelta(days=offset)).date() for offset in range(6, -1, -1)]
+    daily_live = {d.isoformat(): 0 for d in days}
+    daily_completed = {d.isoformat(): 0 for d in days}
+
+    def _bucket(created_at: datetime | None, *, is_live: bool) -> None:
+        if created_at is None:
+            return
+        day_key = created_at.date().isoformat()
+        if day_key in daily_live:
+            if is_live:
+                daily_live[day_key] += 1
+            else:
+                daily_completed[day_key] += 1
+
+    # 1. Sales leads & chat callback/order requests
+    leads = db.execute(
+        select(Lead.status, Lead.source, Lead.created_at).where(Lead.workspace_id == ws)
+    ).all()
+    sales_live = 0
+    sales_completed = 0
+    pending_callbacks = 0
+    for st, src, created in leads:
+        is_live = st == LeadStatus.NEW.value
+        if is_live:
+            sales_live += 1
+            if src in {"chat_order", "chat_callback"}:
+                pending_callbacks += 1
+        else:
+            sales_completed += 1
+        _bucket(created, is_live=is_live)
+
+    # 2. Analytics query runs
+    queries = db.execute(
+        select(AnalyticsQuery.status, AnalyticsQuery.created_at).where(
+            AnalyticsQuery.workspace_id == ws
+        )
+    ).all()
+    analytics_live = 0
+    analytics_completed = 0
+    live_query_statuses = {
+        AnalyticsQueryStatus.PENDING.value,
+        AnalyticsQueryStatus.RUNNING.value,
+    } if hasattr(AnalyticsQueryStatus, "PENDING") else set()
+    for st, created in queries:
+        is_live = st in live_query_statuses
+        if is_live:
+            analytics_live += 1
+        else:
+            analytics_completed += 1
+        _bucket(created, is_live=is_live)
+
+    # 3. Human hand-off tickets
+    tickets = db.execute(
+        select(HandoffTicket.status, HandoffTicket.created_at).where(
+            HandoffTicket.workspace_id == ws
+        )
+    ).all()
+    handoff_live = 0
+    handoff_completed = 0
+    open_handoff_statuses = {HandoffStatus.OPEN.value, HandoffStatus.IN_REVIEW.value}
+    for st, created in tickets:
+        is_live = st in open_handoff_statuses
+        if is_live:
+            handoff_live += 1
+        else:
+            handoff_completed += 1
+        _bucket(created, is_live=is_live)
+
+    total_live = sales_live + analytics_live + handoff_live
+    total_completed = sales_completed + analytics_completed + handoff_completed
+    total = total_live + total_completed
+    completion_rate = round((total_completed / total) * 100.0, 1) if total > 0 else 0.0
+
+    return OperationsMetricsResponse(
+        workspace_id=ws,
+        live_requests=total_live,
+        completed_requests=total_completed,
+        total_requests=total,
+        completion_rate_pct=completion_rate,
+        pending_sales_callbacks=pending_callbacks,
+        streams=[
+            OperationsStreamCount(
+                key="sales",
+                label="Sales & Callbacks",
+                live=sales_live,
+                completed=sales_completed,
+            ),
+            OperationsStreamCount(
+                key="analytics",
+                label="Analytics Queries",
+                live=analytics_live,
+                completed=analytics_completed,
+            ),
+            OperationsStreamCount(
+                key="handoffs",
+                label="Hand-offs",
+                live=handoff_live,
+                completed=handoff_completed,
+            ),
+        ],
+        daily=[
+            OperationsDailyPoint(
+                date=d.isoformat(),
+                live=daily_live[d.isoformat()],
+                completed=daily_completed[d.isoformat()],
+            )
+            for d in days
+        ],
     )
 
 

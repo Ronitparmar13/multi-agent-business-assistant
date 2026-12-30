@@ -1,3 +1,9 @@
+import {
+  BentoBarsVisual,
+  BentoProgressVisual,
+  MagicBento,
+  type MagicBentoItem,
+} from "../../components/MagicBento";
 import type { DatasetProfile } from "../../types/analytics";
 import { formatScalar } from "./analyticsUtils";
 
@@ -21,26 +27,92 @@ export function DatasetProfilePanel({ profile, filename }: DatasetProfilePanelPr
         </div>
       </div>
 
-      <div className="kpi-grid">
-        <div className="kpi-card">
-          <span className="kpi-label">Rows</span>
-          <strong className="kpi-value">{profile.row_count.toLocaleString()}</strong>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">Columns</span>
-          <strong className="kpi-value">{profile.column_count}</strong>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">Missing Cells</span>
-          <strong className="kpi-value">
-            {profile.missing_cell_count.toLocaleString()} ({profile.missing_cell_pct.toFixed(1)}%)
-          </strong>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">Duplicate Rows</span>
-          <strong className="kpi-value">{profile.duplicate_row_count.toLocaleString()}</strong>
-        </div>
-      </div>
+      <MagicBento
+        columns={4}
+        rowHeight="auto"
+        gap={12}
+        radius={14}
+        theme="light"
+        glowColor="#0f766e"
+        enableBorderGlow
+        enableSpotlight
+        spotlightRadius={220}
+        enableTilt
+        clickEffect
+        intro={false}
+        ariaLabel="Dataset profile summary"
+        items={[
+          {
+            id: "prof-rows",
+            label: "Rows",
+            glowColor: "#0f766e",
+            visual: (
+              <BentoProgressVisual
+                displayValue={profile.row_count.toLocaleString()}
+                note="Profiled rows"
+                percent={profile.row_count > 0 ? 100 : 0}
+                accentColor="#0f766e"
+              />
+            ),
+          },
+          {
+            id: "prof-cols",
+            label: "Columns",
+            glowColor: "#0e7490",
+            visual: (
+              <BentoBarsVisual
+                items={[
+                  { label: "Numeric", value: profile.numeric_columns.length },
+                  { label: "Dates", value: profile.datetime_columns.length },
+                  { label: "Categorical", value: profile.categorical_columns.length },
+                  { label: "Text", value: profile.text_columns.length },
+                  { label: "Empty", value: profile.empty_columns.length },
+                ]}
+                displayValue={String(profile.column_count)}
+                note="By type"
+                accentColor="#0e7490"
+                height={38}
+              />
+            ),
+          },
+          {
+            id: "prof-missing",
+            label: "Missing Cells",
+            glowColor: profile.missing_cell_pct > 5 ? "#d97706" : "#059669",
+            visual: (
+              <BentoProgressVisual
+                displayValue={`${profile.missing_cell_pct.toFixed(1)}%`}
+                note={`${profile.missing_cell_count.toLocaleString()} missing`}
+                percent={Math.max(0, 100 - profile.missing_cell_pct)}
+                valueColor={profile.missing_cell_pct > 5 ? "var(--warn)" : "var(--ok)"}
+                accentColor={profile.missing_cell_pct > 5 ? "#d97706" : "#059669"}
+              />
+            ),
+          },
+          {
+            id: "prof-dupes",
+            label: "Duplicate Rows",
+            glowColor: profile.duplicate_row_count > 0 ? "#d97706" : "#059669",
+            visual: (
+              <BentoProgressVisual
+                displayValue={profile.duplicate_row_count.toLocaleString()}
+                note={
+                  profile.row_count > 0
+                    ? `${((profile.duplicate_row_count / profile.row_count) * 100).toFixed(1)}% of rows`
+                    : "0% of rows"
+                }
+                percent={
+                  profile.row_count > 0
+                    ? Math.max(0, 100 - (profile.duplicate_row_count / profile.row_count) * 100)
+                    : 100
+                }
+                valueColor={profile.duplicate_row_count > 0 ? "var(--warn)" : "var(--ok)"}
+                accentColor={profile.duplicate_row_count > 0 ? "#d97706" : "#059669"}
+              />
+            ),
+          },
+        ] satisfies MagicBentoItem[]}
+      />
 
       <div className="type-chips">
         <span className="badge badge-info">Numeric: {profile.numeric_columns.length}</span>

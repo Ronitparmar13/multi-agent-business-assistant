@@ -9,6 +9,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -748,5 +749,69 @@ class KnowledgeDocument(Base):
         DateTime(timezone=True),
         nullable=False,
         default=_utcnow,
+        server_default=func.now(),
+    )
+
+
+class ChatThreadRecord(Base):
+    """Per-user persisted chat session history (strictly scoped by workspace + user)."""
+
+    __tablename__ = "chat_threads"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "user_id",
+            "conversation_id",
+            name="uq_chat_threads_owner_conv",
+        ),
+        Index("ix_chat_threads_owner_updated", "workspace_id", "user_id", "updated_at_ms"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid.uuid4()),
+    )
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    conversation_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False, default="New chat")
+    dataset_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    last_agent: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    is_greeting: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+    )
+    is_general_chat: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+    )
+    handoff_required: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+    )
+    entries_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+    )
+    updated_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
         server_default=func.now(),
     )

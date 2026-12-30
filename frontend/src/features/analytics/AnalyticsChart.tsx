@@ -8,16 +8,16 @@ interface AnalyticsChartProps {
 }
 
 const PALETTE = [
-  "#0f5c4d",
-  "#1d4e89",
-  "#b45309",
-  "#6d28d9",
-  "#be123c",
+  "#0f766e",
+  "#1d4ed8",
   "#0e7490",
+  "#b45309",
+  "#047857",
+  "#be123c",
+  "#0284c7",
   "#4d7c0f",
   "#a16207",
-  "#4338ca",
-  "#0f766e",
+  "#334155",
   "#9a3412",
   "#52525b",
 ];
@@ -147,6 +147,16 @@ export function AnalyticsChart({ spec }: AnalyticsChartProps) {
 
       return (
         <>
+          <defs>
+            <linearGradient id="barOceanGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#14b8a6" />
+              <stop offset="100%" stopColor="#0f766e" />
+            </linearGradient>
+            <linearGradient id="barOceanHover" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#0e7490" />
+              <stop offset="100%" stopColor="#115e59" />
+            </linearGradient>
+          </defs>
           {ticks.map((t, idx) => {
             const y = PAD.top + PLOT_H - ((t - minVal) / range) * PLOT_H;
             return (
@@ -161,18 +171,19 @@ export function AnalyticsChart({ spec }: AnalyticsChartProps) {
           {barData.map((d, idx) => {
             const valY = PAD.top + PLOT_H - ((d.value - minVal) / range) * PLOT_H;
             const y = Math.min(valY, zeroY);
-            const h = Math.max(1.5, Math.abs(zeroY - valY));
+            const h = Math.max(2, Math.abs(zeroY - valY));
             const x = PAD.left + idx * stepW + (stepW - barW) / 2;
             const isActive = hovered?.label === d.label;
             return (
-              <g key={`${d.label}-${idx}`}>
+              <g key={`${d.label}-${idx}`} opacity={hovered && !isActive ? 0.55 : 1}>
                 <rect
                   x={x}
                   y={y}
                   width={barW}
                   height={h}
-                  rx={spec.chart_type === "histogram" ? 1 : 4}
-                  fill={isActive ? "#0a463b" : "#0f5c4d"}
+                  rx={spec.chart_type === "histogram" ? 2 : 5}
+                  fill={isActive ? "url(#barOceanHover)" : "url(#barOceanGrad)"}
+                  className="ops-bar"
                   tabIndex={0}
                   role="img"
                   aria-label={`${d.label}: ${formatScalar(d.value)}`}
@@ -183,6 +194,18 @@ export function AnalyticsChart({ spec }: AnalyticsChartProps) {
                   onFocus={() => setHovered({ label: d.label, value: formatScalar(d.value) })}
                   onBlur={() => setHovered(null)}
                 />
+                {barData.length <= 12 && (
+                  <text
+                    x={x + barW / 2}
+                    y={Math.max(PAD.top + 10, y - 5)}
+                    textAnchor="middle"
+                    fontSize="9.5"
+                    fontWeight="600"
+                    fill="#115e59"
+                  >
+                    {formatShortLabel(formatScalar(d.value), 10)}
+                  </text>
+                )}
                 {idx % labelStride === 0 && (
                   <text
                     x={x + barW / 2}
@@ -233,10 +256,23 @@ export function AnalyticsChart({ spec }: AnalyticsChartProps) {
         cy: PAD.top + PLOT_H - ((d.value - paddedMin) / range) * PLOT_H,
       }));
       const polyline = pts.map((p) => `${p.cx},${p.cy}`).join(" ");
+      const baselineY = PAD.top + PLOT_H;
+      const areaPath =
+        pts.length > 0
+          ? `M ${pts[0].cx} ${baselineY} ` +
+            pts.map((p) => `L ${p.cx} ${p.cy}`).join(" ") +
+            ` L ${pts[pts.length - 1].cx} ${baselineY} Z`
+          : "";
       const labelStride = Math.max(1, Math.ceil(lineData.length / 8));
 
       return (
         <>
+          <defs>
+            <linearGradient id="lineAreaOcean" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#14b8a6" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#14b8a6" stopOpacity="0.02" />
+            </linearGradient>
+          </defs>
           {ticks.map((t, idx) => {
             const y = PAD.top + PLOT_H - ((t - paddedMin) / range) * PLOT_H;
             return (
@@ -248,16 +284,31 @@ export function AnalyticsChart({ spec }: AnalyticsChartProps) {
               </g>
             );
           })}
-          <polyline fill="none" stroke="#0f5c4d" strokeWidth={2.5} points={polyline} />
-          {pts.map((p, idx) => (
+          {areaPath && <path d={areaPath} fill="url(#lineAreaOcean)" />}
+          <polyline fill="none" stroke="#0f766e" strokeWidth={2.75} strokeLinejoin="round" points={polyline} />
+          {pts.map((p, idx) => {
+            const isActive = hovered?.label === p.label;
+            return (
             <g key={`${p.label}-${idx}`}>
+              {isActive && (
+                <line
+                  x1={p.cx}
+                  x2={p.cx}
+                  y1={PAD.top}
+                  y2={baselineY}
+                  stroke="#0f766e"
+                  strokeOpacity="0.3"
+                  strokeDasharray="4 4"
+                />
+              )}
               <circle
                 cx={p.cx}
                 cy={p.cy}
-                r={hovered?.label === p.label ? 6.5 : 4.5}
-                fill="#ffffff"
-                stroke="#0f5c4d"
-                strokeWidth={2.2}
+                r={isActive ? 7 : 4.5}
+                fill={isActive ? "#0f766e" : "#ffffff"}
+                stroke={isActive ? "#99f6e4" : "#0f766e"}
+                strokeWidth={isActive ? 3 : 2.2}
+                className="ops-bar"
                 tabIndex={0}
                 role="img"
                 aria-label={`${p.label}: ${formatScalar(p.value)}`}
@@ -272,7 +323,8 @@ export function AnalyticsChart({ spec }: AnalyticsChartProps) {
                 </text>
               )}
             </g>
-          ))}
+            );
+          })}
           {spec.x_label && (
             <text x={PAD.left + PLOT_W / 2} y={SVG_H - 12} textAnchor="middle" className="chart-axis-title">
               {spec.x_label}

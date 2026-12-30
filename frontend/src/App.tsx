@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
+import { Antigravity } from "./components/Antigravity";
 import { AdminQaWorkspace } from "./features/admin/AdminQaWorkspace";
 import { AnalyticsWorkspace } from "./features/analytics/AnalyticsWorkspace";
+import {
+  formatShortTime,
+  getThreadDotKind,
+  makeConversationId,
+  removeThread,
+  summarizeThreadMeta,
+  upsertThread,
+  type ChatEntry,
+  type ChatThread,
+} from "./features/chat/chatHistory";
 import { ChatWorkspace } from "./features/chat/ChatWorkspace";
 import { SalesWorkspace } from "./features/leads/SalesWorkspace";
 import { createAdminQaApiClient } from "./services/adminQaApi";
@@ -16,10 +27,17 @@ import { createChatApiClient } from "./services/chatApi";
 import { createPlatformApiClient } from "./services/platformApi";
 import { createSalesApiClient } from "./services/salesApi";
 import type { PrincipalInfo } from "./types/sales";
+import {
+  createInitialVisitedWorkspaces,
+  getSessionScopeKey,
+  markWorkspaceVisited,
+  resolveAllowedWorkspace,
+  shouldRenderWorkspacePane,
+  type WorkspaceKey,
+} from "./workspaceKeepAlive";
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "";
 
-type WorkspaceKey = "sales" | "analytics" | "chat" | "qa";
 type AuthMode = "login" | "register";
 
 function BrandMark() {
@@ -124,6 +142,12 @@ export function App() {
   const [providers, setProviders] = useState<AuthProvidersResponse | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
   const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceKey>("chat");
+  const [visitedWorkspaces, setVisitedWorkspaces] = useState<ReadonlySet<WorkspaceKey>>(
+    () => createInitialVisitedWorkspaces("chat")
+  );
+  const [threads, setThreads] = useState<ChatThread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string>(() => makeConversationId());
+  const [draftDatasetId, setDraftDatasetId] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -193,7 +217,7 @@ export function App() {
     setDisplayName(me.display_name || me.actor_id);
     setWorkspaces(me.workspaces);
     if (!me.roles.some((r) => r.toLowerCase() === "admin")) {
-      setActiveWorkspace((prev) => (prev === "qa" ? "chat" : prev));
+      setActiveWorkspace("chat");
     }
   }, []);
 
@@ -228,14 +252,120 @@ export function App() {
     [principal]
   );
 
+  const selectWorkspace = useCallback((next: WorkspaceKey) => {
+    setActiveWorkspace(next);
+    setVisitedWorkspaces((prev) => markWorkspaceVisited(prev, next));
+  }, []);
+
+  const resetSessionHistory = useCallback(() => {
+    setThreads([]);
+    setActiveThreadId(makeConversationId());
+    setDraftDatasetId("");
+  }, []);
+
+  const hydrateThreads = useCallback(async () => {
+    if (!cookieSessionRef.current) return;
+    try {
+      const saved = await chatClient.listThreads();
+      if (!cookieSessionRef.current) return;
+      setThreads(saved);
+    } catch {
+      // Non-fatal: keep UI responsive even if history fetch momentarily fails.
+    }
+  }, [chatClient]);
+
+  useEffect(() => {
+    if (principal) {
+      void hydrateThreads();
+    }
+  }, [principal, hydrateThreads]);
+
+  const handleThreadUpdate = useCallback(
+    (threadId: string, entries: ChatEntry[], datasetId: string) => {
+      if (entries.length === 0) return;
+      const meta = summarizeThreadMeta(entries);
+      const updatedThread: ChatThread = {
+        id: threadId,
+        title: meta.title,
+        updatedAt: Date.now(),
+        datasetId,
+        entries,
+        lastAgent: meta.lastAgent,
+        isGreeting: meta.isGreeting,
+        isGeneralChat: meta.isGeneralChat,
+        handoffRequired: meta.handoffRequired,
+      };
+      setThreads((prev) => upsertThread(prev, updatedThread));
+      if (threadId === activeThreadId) {
+        setDraftDatasetId(datasetId);
+      }
+      if (cookieSessionRef.current) {
+        void chatClient.saveThread(updatedThread);
+      }
+    },
+    [activeThreadId, chatClient]
+  );
+
+  const handleDraftDatasetChange = useCallback(
+    (threadId: string, datasetId: string) => {
+      if (threadId === activeThreadId) {
+        setDraftDatasetId(datasetId);
+      }
+      setThreads((prev) =>
+        prev.map((t) => (t.id === threadId ? { ...t, datasetId } : t))
+      );
+    },
+    [activeThreadId]
+  );
+
+  const handleStartNewChat = useCallback(() => {
+    const freshId = makeConversationId();
+    setActiveThreadId(freshId);
+    setDraftDatasetId("");
+    selectWorkspace("chat");
+  }, [selectWorkspace]);
+
+  const handleOpenThread = useCallback(
+    (threadId: string) => {
+      setActiveThreadId(threadId);
+      setDraftDatasetId("");
+      selectWorkspace("chat");
+    },
+    [selectWorkspace]
+  );
+
+  const handleDeleteThread = useCallback(
+    (threadId: string) => {
+      setThreads((prev) => removeThread(prev, threadId));
+      if (cookieSessionRef.current) {
+        void chatClient.deleteThread(threadId).catch(() => undefined);
+      }
+      setActiveThreadId((curr) => {
+        if (curr === threadId) {
+          setDraftDatasetId("");
+          return makeConversationId();
+        }
+        return curr;
+      });
+    },
+    [chatClient]
+  );
+
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeThreadId) ?? null,
+    [threads, activeThreadId]
+  );
+
   const handleUnauthorized = useCallback(() => {
     cookieSessionRef.current = false;
     setPrincipal(null);
     setDisplayName(null);
     setWorkspaces([]);
     setActiveWorkspace("chat");
+    setVisitedWorkspaces(createInitialVisitedWorkspaces("chat"));
+    resetSessionHistory();
     setAuthError("Your session has expired. Please sign in again.");
-  }, []);
+  }, [resetSessionHistory]);
 
   async function handleEmailSubmit(event: FormEvent) {
     event.preventDefault();
@@ -275,6 +405,12 @@ export function App() {
     try {
       await authClient.switchWorkspace(workspaceId);
       const updated = await authClient.getMe();
+      if (!updated) return;
+      const nextIsAdmin = updated.roles.some((r) => r.toLowerCase() === "admin");
+      const nextWorkspace = resolveAllowedWorkspace(activeWorkspace, nextIsAdmin);
+      setActiveWorkspace(nextWorkspace);
+      setVisitedWorkspaces(createInitialVisitedWorkspaces(nextWorkspace));
+      resetSessionHistory();
       applyMe(updated);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Failed to switch workspace.");
@@ -292,6 +428,8 @@ export function App() {
     setDisplayName(null);
     setWorkspaces([]);
     setActiveWorkspace("chat");
+    setVisitedWorkspaces(createInitialVisitedWorkspaces("chat"));
+    resetSessionHistory();
     setPassword("");
     setAuthError(null);
   }
@@ -304,6 +442,14 @@ export function App() {
     return (
       <div className="auth-split-shell">
         <div className="auth-brand-pane">
+          <Antigravity
+            className="antigravity-bg-layer"
+            count={820}
+            colors={["#14b8a6", "#0ea5e9", "#2563eb"]}
+            opacity={0.72}
+            waveSpeed={0.32}
+            ambient={0.18}
+          />
           <div className="auth-brand-mark">
             <BrandMark />
             <span>Multi-Agent Business Assistant</span>
@@ -326,6 +472,15 @@ export function App() {
     return (
       <div className="auth-split-shell">
         <aside className="auth-brand-pane">
+          <Antigravity
+            className="antigravity-bg-layer"
+            count={900}
+            colors={["#14b8a6", "#0ea5e9", "#2563eb"]}
+            opacity={0.78}
+            waveSpeed={0.34}
+            ambient={0.18}
+            clickRipple
+          />
           <div className="auth-brand-mark">
             <BrandMark />
             <span>Multi-Agent Business Assistant</span>
@@ -529,12 +684,14 @@ export function App() {
   }
 
   const meta = VIEW_META[activeWorkspace];
-  const navItems: Array<{ key: WorkspaceKey; label: string }> = [
-    { key: "chat", label: "Router & Chat" },
-    { key: "sales", label: "Sales Agent" },
-    { key: "analytics", label: "Analytics Agent" },
-    ...(isAdmin ? [{ key: "qa" as WorkspaceKey, label: "Admin & QA" }] : []),
-  ];
+  const navItems: Array<{ key: WorkspaceKey; label: string }> = isAdmin
+    ? [
+        { key: "chat", label: "Router & Chat" },
+        { key: "sales", label: "Sales Agent" },
+        { key: "analytics", label: "Analytics Agent" },
+        { key: "qa", label: "Admin & QA" },
+      ]
+    : [{ key: "chat", label: "Router & Chat" }];
 
   return (
     <div className="app-layout">
@@ -555,7 +712,7 @@ export function App() {
                 key={item.key}
                 type="button"
                 className={`rail-nav-btn ${activeWorkspace === item.key ? "rail-nav-active" : ""}`}
-                onClick={() => setActiveWorkspace(item.key)}
+                onClick={() => selectWorkspace(item.key)}
                 aria-pressed={activeWorkspace === item.key}
               >
                 <NavIcon name={item.key} />
@@ -563,6 +720,62 @@ export function App() {
               </button>
             ))}
           </nav>
+        </div>
+
+        <div className="rail-history-section">
+          <button
+            type="button"
+            className="rail-new-chat-btn"
+            onClick={handleStartNewChat}
+          >
+            <span aria-hidden="true">+</span>
+            <span>New chat</span>
+          </button>
+
+          <div className="rail-list-group" aria-label="Recent sessions">
+            <div className="rail-nav-label">Recent</div>
+            {threads.length === 0 ? (
+              <p className="rail-empty-note">Your chat sessions will appear here.</p>
+            ) : (
+              <ul className="rail-history-list">
+                {threads.map((thread) => {
+                  const dotKind = getThreadDotKind(thread);
+                  const isCurrent =
+                    activeWorkspace === "chat" && thread.id === activeThreadId;
+                  return (
+                    <li
+                      key={thread.id}
+                      className={`rail-history-row ${isCurrent ? "rail-history-row-active" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        className="rail-history-item"
+                        onClick={() => handleOpenThread(thread.id)}
+                        title={thread.title}
+                      >
+                        <span className={`spoke-dot rail-dot-${dotKind}`} aria-hidden="true" />
+                        <span className="rail-history-copy">
+                          <span className="rail-history-title">{thread.title}</span>
+                          <span className="rail-history-meta">
+                            {thread.entries.length} msg · {formatShortTime(thread.updatedAt)}
+                          </span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="rail-history-delete"
+                        aria-label={`Remove session ${thread.title}`}
+                        title="Delete session"
+                        onClick={() => handleDeleteThread(thread.id)}
+                      >
+                        ×
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
         </div>
 
         <div className="rail-footer">
@@ -585,11 +798,9 @@ export function App() {
               <span className="rail-user-meta">{principal.workspace_id}</span>
             )}
             <div className="rail-role-pills">
-              {principal.roles.map((r) => (
-                <span key={r} className="rail-role-pill">
-                  {r}
-                </span>
-              ))}
+              <span className="rail-role-pill">
+                {isAdmin ? "ADMIN" : "USER"}
+              </span>
             </div>
           </div>
           <button
@@ -616,34 +827,59 @@ export function App() {
           </div>
         </header>
 
-        <main className="main-container" key={activeWorkspace}>
-          {activeWorkspace === "qa" && isAdmin ? (
-            <AdminQaWorkspace
-              adminClient={adminQaClient}
-              chatClient={chatClient}
-              salesClient={client}
-              analyticsClient={analyticsClient}
-              platformClient={platformClient}
-              onUnauthorized={handleUnauthorized}
-            />
-          ) : activeWorkspace === "analytics" ? (
-            <AnalyticsWorkspace
-              client={analyticsClient}
-              onUnauthorized={handleUnauthorized}
-            />
-          ) : activeWorkspace === "sales" ? (
-            <SalesWorkspace
-              client={client}
-              principal={principal}
-              onUnauthorized={handleUnauthorized}
-            />
-          ) : (
-            <ChatWorkspace
-              chatClient={chatClient}
-              analyticsClient={analyticsClient}
-              platformClient={platformClient}
-              onUnauthorized={handleUnauthorized}
-            />
+        {/* Key by actor + workspace so tab switches keep state alive, while account or workspace changes reset cleanly. */}
+        <main className="main-container" key={getSessionScopeKey(principal)}>
+          {shouldRenderWorkspacePane("chat", activeWorkspace, visitedWorkspaces, isAdmin) && (
+            <div className="tab-pane" hidden={activeWorkspace !== "chat"}>
+              <ChatWorkspace
+                chatClient={chatClient}
+                analyticsClient={analyticsClient}
+                platformClient={platformClient}
+                isActive={activeWorkspace === "chat"}
+                canAttachDatasets={isAdmin}
+                canManageKb={isAdmin}
+                conversationId={activeThreadId}
+                entries={activeThread?.entries ?? []}
+                selectedDatasetId={activeThread ? activeThread.datasetId : draftDatasetId}
+                onThreadUpdate={handleThreadUpdate}
+                onDatasetIdChange={handleDraftDatasetChange}
+                onUnauthorized={handleUnauthorized}
+              />
+            </div>
+          )}
+
+          {shouldRenderWorkspacePane("sales", activeWorkspace, visitedWorkspaces, isAdmin) && (
+            <div className="tab-pane" hidden={activeWorkspace !== "sales"}>
+              <SalesWorkspace
+                client={client}
+                principal={principal}
+                isActive={activeWorkspace === "sales"}
+                onUnauthorized={handleUnauthorized}
+              />
+            </div>
+          )}
+
+          {shouldRenderWorkspacePane("analytics", activeWorkspace, visitedWorkspaces, isAdmin) && (
+            <div className="tab-pane" hidden={activeWorkspace !== "analytics"}>
+              <AnalyticsWorkspace
+                client={analyticsClient}
+                isActive={activeWorkspace === "analytics"}
+                onUnauthorized={handleUnauthorized}
+              />
+            </div>
+          )}
+
+          {shouldRenderWorkspacePane("qa", activeWorkspace, visitedWorkspaces, isAdmin) && (
+            <div className="tab-pane" hidden={activeWorkspace !== "qa"}>
+              <AdminQaWorkspace
+                adminClient={adminQaClient}
+                chatClient={chatClient}
+                salesClient={client}
+                analyticsClient={analyticsClient}
+                platformClient={platformClient}
+                onUnauthorized={handleUnauthorized}
+              />
+            </div>
           )}
         </main>
       </div>
