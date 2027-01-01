@@ -1,0 +1,27 @@
+# Slim runtime dependencies for 512 MB free cloud tiers (Voroa Free / Render Free).
+# Excludes torch, sentence-transformers, chromadb, and onnxruntime; uses lite BM25
+# retrieval directly over the bundled chroma.sqlite3 chunks (SUPPORT_RETRIEVAL_MODE=lite).
+# Versions match backend/requirements.lock.
+
+alembic==1.14.1
+cryptography==51.0.1
+fastapi==0.115.6
+httpx==0.28.1
+langchain-core==0.3.86
+langchain-text-splitters==0.3.11
+langgraph==0.2.76
+langsmith==0.3.45
+numpy==2.5.5
+openai==1.109.1
+openpyxl==3.1.5
+pandas==2.3.3
+psycopg==3.3.10
+psycopg-binary==3.3.10
+pydantic==2.10.4
+pydantic-settings==2.7.1
+pyjwt==2.15.1
+pymupdf==1.28.2
+python-dotenv==1.0.1
+python-multipart==0.0.37
+sqlalchemy==2.0.36
+uvicorn==0.34.0

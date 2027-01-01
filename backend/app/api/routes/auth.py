@@ -96,7 +96,7 @@ def _set_session_cookie(response: Response, settings: Settings, raw_token: str) 
         value=raw_token,
         max_age=settings.oauth_session_ttl_hours * 3600,
         httponly=True,
-        samesite="lax",
+        samesite=settings.oauth_cookie_samesite,
         secure=settings.oauth_cookie_secure,
         path="/",
     )
@@ -339,7 +339,7 @@ def logout(
         key=settings.oauth_session_cookie_name,
         path="/",
         httponly=True,
-        samesite="lax",
+        samesite=settings.oauth_cookie_samesite,
         secure=settings.oauth_cookie_secure,
     )
     return {"status": "signed_out"}

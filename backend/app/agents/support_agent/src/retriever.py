@@ -1,12 +1,22 @@
-"""Support RAG ChromaDB retriever with lazy initialization and status checks."""
+"""Support RAG retriever supporting both full ChromaDB and low-RAM lite BM25 mode."""
 
 from __future__ import annotations
 
+import importlib.util
 import logging
+import os
 import sqlite3
 import threading
 from pathlib import Path
 from typing import Any
+
+from app.agents.support_agent.src.lite_retriever import (
+    lite_chunk_count,
+    lite_delete_chunks,
+    lite_retrieve_documents,
+    lite_upsert_chunks,
+    reset_lite_cache,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +29,26 @@ EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
 _init_lock = threading.Lock()
 _collection: Any = None
+
+
+def _resolve_retrieval_mode() -> str:
+    """Resolve ``chroma`` vs ``lite`` without importing PyTorch or ChromaDB."""
+    raw = os.environ.get("SUPPORT_RETRIEVAL_MODE", "").strip().lower()
+    if not raw:
+        try:
+            from app.core.config import get_settings
+
+            raw = get_settings().support_retrieval_mode
+        except Exception:
+            raw = "auto"
+
+    if raw == "lite":
+        return "lite"
+    if raw == "chroma":
+        return "chroma"
+    has_chroma = importlib.util.find_spec("chromadb") is not None
+    has_st = importlib.util.find_spec("sentence_transformers") is not None
+    return "chroma" if (has_chroma and has_st) else "lite"
 
 
 def _get_collection() -> Any:
@@ -59,10 +89,11 @@ def _get_collection() -> Any:
 
 
 def reset_retriever_cache() -> None:
-    """Reset the cached ChromaDB collection handle (primarily for tests)."""
+    """Reset cached ChromaDB and lite retriever state (primarily for tests)."""
     global _collection
     with _init_lock:
         _collection = None
+    reset_lite_cache()
 
 
 def upsert_document_chunks(
@@ -71,9 +102,12 @@ def upsert_document_chunks(
     documents: list[str],
     metadatas: list[dict[str, Any]],
 ) -> int:
-    """Upsert chunk embeddings into the shared Support ChromaDB collection."""
+    """Upsert chunk embeddings (or lite BM25 records) into Support KB storage."""
     if not ids:
         return 0
+    if _resolve_retrieval_mode() == "lite":
+        return lite_upsert_chunks(ids=ids, documents=documents, metadatas=metadatas)
+
     collection = _get_collection()
     if collection is None:
         raise RuntimeError("Support ChromaDB collection is unavailable.")
@@ -89,7 +123,11 @@ def upsert_document_chunks(
 
 
 def delete_document_chunks(*, doc_id: str) -> None:
-    """Delete all ChromaDB chunks belonging to an uploaded KnowledgeDocument ID."""
+    """Delete all chunks belonging to an uploaded KnowledgeDocument ID."""
+    if _resolve_retrieval_mode() == "lite":
+        lite_delete_chunks(doc_id=doc_id)
+        return
+
     collection = _get_collection()
     if collection is None:
         return
@@ -97,7 +135,8 @@ def delete_document_chunks(*, doc_id: str) -> None:
 
 
 def get_knowledge_base_status() -> dict[str, Any]:
-    """Inspect Support PDFs and local ChromaDB index without loading embeddings."""
+    """Inspect Support PDFs and index without loading PyTorch or embeddings."""
+    mode = _resolve_retrieval_mode()
     pdf_files = (
         sorted(p.name for p in DATA_DIR.glob("*.pdf") if p.is_file())
         if DATA_DIR.is_dir()
@@ -108,7 +147,9 @@ def get_knowledge_base_status() -> dict[str, Any]:
     sqlite_size_bytes = sqlite_path.stat().st_size if chroma_exists else 0
     chunk_count: int | None = None
 
-    if chroma_exists:
+    if mode == "lite":
+        chunk_count = lite_chunk_count(CHROMA_DIR, DATA_DIR)
+    elif chroma_exists:
         try:
             uri = f"file:{sqlite_path}?mode=ro"
             with sqlite3.connect(uri, uri=True, timeout=2.0) as conn:
@@ -120,10 +161,11 @@ def get_knowledge_base_status() -> dict[str, Any]:
 
     return {
         "collection_name": COLLECTION_NAME,
-        "embedding_model": EMBEDDING_MODEL,
+        "retrieval_mode": mode,
+        "embedding_model": "lite-bm25" if mode == "lite" else EMBEDDING_MODEL,
         "documents_present": len(pdf_files),
         "document_names": pdf_files,
-        "index_present": chroma_exists,
+        "index_present": chroma_exists or (mode == "lite" and (chunk_count or 0) > 0),
         "index_size_bytes": sqlite_size_bytes,
         "chunk_count": chunk_count,
     }
@@ -132,6 +174,14 @@ def get_knowledge_base_status() -> dict[str, Any]:
 def retrieve_documents(query: str, top_k: int = 5) -> list:
     if not query.strip():
         raise ValueError("Query cannot be empty.")
+
+    if _resolve_retrieval_mode() == "lite":
+        return lite_retrieve_documents(
+            query,
+            top_k=top_k,
+            chroma_dir=CHROMA_DIR,
+            data_dir=DATA_DIR,
+        )
 
     collection = _get_collection()
     if collection is None:

@@ -86,7 +86,11 @@ class Settings(BaseSettings):
     oauth_session_cookie_name: str = Field(default="maba_session")
     oauth_session_ttl_hours: int = Field(default=12, ge=1, le=168)
     oauth_cookie_secure: bool = Field(default=False)
+    oauth_cookie_samesite: str = Field(default="lax")
     oauth_state_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+
+    # Support RAG retrieval mode: "auto", "chroma" (local PyTorch), or "lite" (512 MB cloud).
+    support_retrieval_mode: str = Field(default="auto")
 
     # Admin Knowledge Base document upload settings.
     kb_storage_dir: str = Field(default=str(REPO_ROOT / "storage" / "uploads" / "kb"))
@@ -174,6 +178,32 @@ class Settings(BaseSettings):
         if stripped.lower().startswith(("http://", "https://")):
             return stripped.rstrip("/")
         return stripped
+
+    @field_validator("database_url")
+    @classmethod
+    def normalize_database_url(cls, value: str) -> str:
+        stripped = value.strip()
+        if stripped.startswith("postgres://"):
+            return "postgresql+psycopg://" + stripped[len("postgres://") :]
+        if stripped.startswith("postgresql://"):
+            return "postgresql+psycopg://" + stripped[len("postgresql://") :]
+        return stripped
+
+    @field_validator("oauth_cookie_samesite")
+    @classmethod
+    def valid_cookie_samesite(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if cleaned not in {"lax", "none", "strict"}:
+            raise ValueError("oauth_cookie_samesite must be one of: lax, none, strict")
+        return cleaned
+
+    @field_validator("support_retrieval_mode")
+    @classmethod
+    def valid_support_retrieval_mode(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if cleaned not in {"auto", "chroma", "lite"}:
+            raise ValueError("support_retrieval_mode must be one of: auto, chroma, lite")
+        return cleaned
 
     @field_validator("analytics_sandbox_mode")
     @classmethod

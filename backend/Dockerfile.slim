@@ -1,0 +1,29 @@
+# Lightweight Dockerfile for 512 MB free cloud tiers (Voroa Free Nano / Render Free).
+# Uses requirements-slim.txt (no PyTorch / sentence-transformers / chromadb) and runs
+# Support RAG in lite BM25 mode directly over the bundled NovaTech knowledge chunks.
+FROM python:3.12-slim
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    SUPPORT_RETRIEVAL_MODE=lite \
+    PORT=8000
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl && rm -rf /var/lib/apt/lists/*
+
+COPY backend/requirements-slim.txt /app/backend/requirements-slim.txt
+RUN pip install --no-cache-dir -r /app/backend/requirements-slim.txt
+
+COPY backend /app/backend
+
+WORKDIR /app/backend
+RUN useradd -m -u 10001 appuser \
+    && mkdir -p /app/storage/uploads/analytics /app/storage/uploads/kb \
+    && chown -R appuser:appuser /app
+USER appuser
+
+EXPOSE 8000
+
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

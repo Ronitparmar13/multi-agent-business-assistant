@@ -1,0 +1,19 @@
+# Prevent secrets, virtualenvs, caches, uploads, and node_modules from entering Docker builds.
+.git
+.env
+.env.*
+!.env.example
+backend/.venv
+backend/.pytest_cache
+backend/**/__pycache__
+backend/**/*.pyc
+backend/*.db
+backend/*.sqlite3
+storage/uploads
+frontend/node_modules
+frontend/dist
+evaluation
+docs
+scripts
+*.log
+.DS_Store

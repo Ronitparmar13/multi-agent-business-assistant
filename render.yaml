@@ -1,0 +1,51 @@
+# Render Blueprint for the slim 512 MB FastAPI backend (pair with Neon Postgres + Vercel frontend).
+# Replace env vars marked sync: false inside the Render dashboard after importing.
+services:
+  - type: web
+    name: maba-backend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile.slim
+    dockerContext: .
+    healthCheckPath: /health/ready
+    envVars:
+      - key: SUPPORT_RETRIEVAL_MODE
+        value: lite
+      - key: OAUTH_COOKIE_SECURE
+        value: "true"
+      - key: OAUTH_COOKIE_SAMESITE
+        value: lax
+      - key: ANALYTICS_SANDBOX_MODE
+        value: subprocess
+      - key: ANALYTICS_MAX_MEMORY_MB
+        value: "256"
+      - key: DATABASE_URL
+        sync: false
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: API_CORS_ORIGINS
+        sync: false
+      - key: OAUTH_FRONTEND_REDIRECT_URL
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_REDIRECT_URI
+        sync: false
+      - key: OAUTH_ADMIN_EMAILS
+        sync: false
+      - key: OAUTH_ADMIN_DEFAULT_WORKSPACE_ID
+        value: ws-main-admin
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM_EMAIL
+        sync: false
+      - key: SMTP_USE_TLS
+        value: "true"
