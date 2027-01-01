@@ -1,6 +1,14 @@
 {
   "rewrites": [
     {
+      "source": "/api/:path*",
+      "destination": "https://maba-backend-nykj.onrender.com/api/:path*"
+    },
+    {
+      "source": "/health/:path*",
+      "destination": "https://maba-backend-nykj.onrender.com/health/:path*"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
