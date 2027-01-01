@@ -16,7 +16,7 @@ from app.agents.sales_agent.auth import ActorContext
 from app.agents.sales_agent.email_drafts import DraftLLMFn
 from app.agents.sales_agent.email_provider import (
     EmailProvider,
-    build_smtp_provider_from_settings,
+    build_email_provider_from_settings,
 )
 from app.agents.sales_agent.workflow import ExtractFn
 from app.core.auth import (
@@ -53,7 +53,7 @@ def get_token_verifier(request: Request) -> TokenVerifier:
 def get_email_provider(request: Request) -> EmailProvider:
     provider = getattr(request.app.state, "email_provider", None)
     if provider is None:
-        return build_smtp_provider_from_settings(get_runtime_settings(request))
+        return build_email_provider_from_settings(get_runtime_settings(request))
     return provider
 
 

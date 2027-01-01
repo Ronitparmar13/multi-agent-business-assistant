@@ -158,6 +158,11 @@ class Settings(BaseSettings):
     smtp_use_ssl: bool = Field(default=False)
     smtp_timeout: float = Field(default=30.0, gt=0)
 
+    # HTTPS port-443 email APIs (recommended on Render Free where SMTP ports 25/465/587 are blocked).
+    resend_api_key: str = Field(default="")
+    resend_from_email: str = Field(default="onboarding@resend.dev")
+    brevo_api_key: str = Field(default="")
+
     langsmith_api_key: str = Field(default="")
     langsmith_tracing: bool = Field(default=False)
 

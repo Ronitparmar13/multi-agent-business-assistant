@@ -279,3 +279,159 @@ def build_smtp_provider_from_settings(
 ) -> SMTPEmailProvider:
     """Create an ``SMTPEmailProvider`` configured from application settings."""
     return SMTPEmailProvider(SMTPConfig.from_settings(settings))
+
+
+class ResendEmailProvider:
+    """HTTPS port-443 Resend API adapter (works on Render Free without SMTP ports)."""
+
+    API_URL = "https://api.resend.com/emails"
+
+    def __init__(self, *, api_key: str, from_email: str, timeout: float = 30.0) -> None:
+        self._api_key = api_key.strip()
+        self._from_email = from_email.strip() or "onboarding@resend.dev"
+        self._timeout = timeout
+
+    @property
+    def from_email(self) -> str:
+        return self._from_email
+
+    def validate_configuration(self) -> None:
+        if not self._api_key:
+            raise EmailConfigurationError("Missing required RESEND_API_KEY configuration.")
+        if not is_valid_email_format(self._from_email):
+            raise EmailConfigurationError("RESEND_FROM_EMAIL / SMTP_FROM_EMAIL format is invalid.")
+
+    def send(self, message: OutboundEmail) -> EmailSendResult:
+        import httpx
+
+        self.validate_configuration()
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+        if message.idempotency_key:
+            headers["Idempotency-Key"] = _HEADER_NEWLINE_PATTERN.sub(
+                "", message.idempotency_key
+            )[:256]
+        payload = {
+            "from": message.from_email.strip() or self._from_email,
+            "to": [message.to_email.strip()],
+            "subject": message.subject.strip(),
+            "text": message.body,
+        }
+        try:
+            response = httpx.post(
+                self.API_URL,
+                headers=headers,
+                json=payload,
+                timeout=self._timeout,
+            )
+        except Exception as exc:
+            sanitized = sanitize_email_error(exc, secrets=(self._api_key,))
+            logger.warning("Resend follow-up delivery failed: %s", sanitized)
+            return EmailSendResult(success=False, provider_message_id=None, sanitized_error=sanitized)
+
+        if response.status_code not in {200, 201}:
+            try:
+                err_msg = str(response.json().get("message", "")).strip()
+            except Exception:
+                err_msg = ""
+            safe_detail = (
+                err_msg.replace(self._api_key, "[REDACTED]")[:240]
+                if err_msg
+                else f"Resend API rejected request (HTTP {response.status_code})."
+            )
+            logger.warning("Resend delivery rejected status=%s", response.status_code)
+            return EmailSendResult(success=False, provider_message_id=None, sanitized_error=safe_detail)
+
+        data = response.json() if response.content else {}
+        msg_id = str(data.get("id")) if isinstance(data, dict) and data.get("id") else None
+        logger.info("Resend follow-up accepted with id=%s", msg_id or "-")
+        return EmailSendResult(success=True, provider_message_id=msg_id, sanitized_error=None)
+
+
+class BrevoEmailProvider:
+    """HTTPS port-443 Brevo transactional email adapter (works on Render Free)."""
+
+    API_URL = "https://api.brevo.com/v3/smtp/email"
+
+    def __init__(self, *, api_key: str, from_email: str, timeout: float = 30.0) -> None:
+        self._api_key = api_key.strip()
+        self._from_email = from_email.strip()
+        self._timeout = timeout
+
+    @property
+    def from_email(self) -> str:
+        return self._from_email
+
+    def validate_configuration(self) -> None:
+        if not self._api_key:
+            raise EmailConfigurationError("Missing required BREVO_API_KEY configuration.")
+        if not self._from_email or not is_valid_email_format(self._from_email):
+            raise EmailConfigurationError("Missing or invalid SMTP_FROM_EMAIL configuration for Brevo.")
+
+    def send(self, message: OutboundEmail) -> EmailSendResult:
+        import httpx
+
+        self.validate_configuration()
+        headers = {
+            "api-key": self._api_key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        payload = {
+            "sender": {"email": message.from_email.strip() or self._from_email},
+            "to": [{"email": message.to_email.strip()}],
+            "subject": message.subject.strip(),
+            "textContent": message.body,
+        }
+        try:
+            response = httpx.post(
+                self.API_URL,
+                headers=headers,
+                json=payload,
+                timeout=self._timeout,
+            )
+        except Exception as exc:
+            sanitized = sanitize_email_error(exc, secrets=(self._api_key,))
+            logger.warning("Brevo follow-up delivery failed: %s", sanitized)
+            return EmailSendResult(success=False, provider_message_id=None, sanitized_error=sanitized)
+
+        if response.status_code not in {200, 201, 202}:
+            try:
+                err_msg = str(response.json().get("message", "")).strip()
+            except Exception:
+                err_msg = ""
+            safe_detail = (
+                err_msg.replace(self._api_key, "[REDACTED]")[:240]
+                if err_msg
+                else f"Brevo API rejected request (HTTP {response.status_code})."
+            )
+            logger.warning("Brevo delivery rejected status=%s", response.status_code)
+            return EmailSendResult(success=False, provider_message_id=None, sanitized_error=safe_detail)
+
+        data = response.json() if response.content else {}
+        msg_id = str(data.get("messageId")) if isinstance(data, dict) and data.get("messageId") else None
+        logger.info("Brevo follow-up accepted with id=%s", msg_id or "-")
+        return EmailSendResult(success=True, provider_message_id=msg_id, sanitized_error=None)
+
+
+def build_email_provider_from_settings(
+    settings: Settings | None = None,
+) -> EmailProvider:
+    """Select HTTPS API provider (Resend / Brevo) when configured, else SMTP."""
+    cfg = get_settings() if settings is None else settings
+    if cfg.resend_api_key.strip():
+        sender = cfg.smtp_from_email.strip() or cfg.resend_from_email.strip() or "onboarding@resend.dev"
+        return ResendEmailProvider(
+            api_key=cfg.resend_api_key,
+            from_email=sender,
+            timeout=cfg.smtp_timeout,
+        )
+    if cfg.brevo_api_key.strip():
+        return BrevoEmailProvider(
+            api_key=cfg.brevo_api_key,
+            from_email=cfg.smtp_from_email,
+            timeout=cfg.smtp_timeout,
+        )
+    return build_smtp_provider_from_settings(cfg)
